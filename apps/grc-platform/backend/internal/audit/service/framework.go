@@ -206,6 +206,7 @@ func validateFrameworkControl(req model.CreateFrameworkControlRequest) string {
 }
 
 func (s *frameworkService) CreateFrameworkControl(ctx context.Context, frameworkID int, req model.CreateFrameworkControlRequest, createdBy string) (*model.AuditFrameworkControl, error) {
+	req.ControlNumber = strings.TrimSpace(req.ControlNumber)
 	if msg := validateFrameworkControl(req); msg != "" {
 		return nil, &apierror.Error{StatusCode: http.StatusUnprocessableEntity, Body: msg}
 	}
