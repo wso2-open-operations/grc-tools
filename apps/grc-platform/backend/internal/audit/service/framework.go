@@ -67,10 +67,13 @@ type FrameworkService interface {
 	FrameworkInScope(ctx context.Context, frameworkID int, scope model.Scope, userID int, scopeTeamIDs []int) (bool, error)
 	ListFrameworkControls(ctx context.Context, frameworkID int) ([]*model.AuditFrameworkControl, error)
 	CreateFrameworkControl(ctx context.Context, frameworkID int, req model.CreateFrameworkControlRequest, createdBy string) (*model.AuditFrameworkControl, error)
-	// BulkCreateFrameworkControls validates every row (and rejects control
-	// numbers repeated in the file or already in the framework) before writing
-	// any, then creates them in order.
-	BulkCreateFrameworkControls(ctx context.Context, frameworkID int, reqs []model.CreateFrameworkControlRequest, createdBy string) ([]*model.AuditFrameworkControl, error)
+	// BulkCreateFrameworkControls validates every row before writing any, then
+	// creates them in order. A row identical to a control already in the
+	// framework is skipped (counted in the second result) so a file can be
+	// re-uploaded after a part-way failure; a row that reuses an existing
+	// control number with different details, or repeats one earlier in the
+	// file, rejects the whole request.
+	BulkCreateFrameworkControls(ctx context.Context, frameworkID int, reqs []model.CreateFrameworkControlRequest, createdBy string) (created []*model.AuditFrameworkControl, skipped int, err error)
 }
 
 type frameworkService struct {
@@ -233,28 +236,51 @@ func (s *frameworkService) requireActiveFramework(ctx context.Context, framework
 	return nil
 }
 
-func (s *frameworkService) BulkCreateFrameworkControls(ctx context.Context, frameworkID int, reqs []model.CreateFrameworkControlRequest, createdBy string) ([]*model.AuditFrameworkControl, error) {
+// sameFrameworkControl reports whether a file row restates an existing control
+// exactly, which is what a re-upload after a part-way failure looks like.
+func sameFrameworkControl(existing *model.AuditFrameworkControl, req model.CreateFrameworkControlRequest) bool {
+	ev := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return strings.TrimSpace(*p)
+	}
+	return strings.TrimSpace(existing.Description) == strings.TrimSpace(req.Description) &&
+		ev(existing.EvidenceRequirement) == ev(req.EvidenceRequirement) &&
+		existing.RequirementType == req.RequirementType &&
+		existing.ControlType == req.ControlType &&
+		existing.Scope == req.Scope
+}
+
+func (s *frameworkService) BulkCreateFrameworkControls(ctx context.Context, frameworkID int, reqs []model.CreateFrameworkControlRequest, createdBy string) ([]*model.AuditFrameworkControl, int, error) {
 	unprocessable := func(msg string) error {
 		return &apierror.Error{StatusCode: http.StatusUnprocessableEntity, Body: msg}
 	}
 	if len(reqs) == 0 {
-		return nil, unprocessable("controls must not be empty")
+		return nil, 0, unprocessable("controls must not be empty")
 	}
 	if len(reqs) > maxBulkFrameworkControls {
-		return nil, unprocessable(fmt.Sprintf("controls must not exceed %d items per request", maxBulkFrameworkControls))
+		return nil, 0, unprocessable(fmt.Sprintf("controls must not exceed %d items per request", maxBulkFrameworkControls))
 	}
 	if err := s.requireActiveFramework(ctx, frameworkID); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	existing, err := s.frameworkControlRepo.ListCurrent(ctx, frameworkID)
+	current, err := s.frameworkControlRepo.ListCurrent(ctx, frameworkID)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	seen := make(map[string]struct{}, len(existing)+len(reqs))
-	for _, c := range existing {
-		seen[strings.ToLower(strings.TrimSpace(c.ControlNumber))] = struct{}{}
+	existing := make(map[string]*model.AuditFrameworkControl, len(current))
+	for _, c := range current {
+		existing[strings.ToLower(strings.TrimSpace(c.ControlNumber))] = c
 	}
+	inFile := make(map[string]struct{}, len(reqs))
 	var problems []string
+	type row struct {
+		n   int // 1-based position in the file
+		req model.CreateFrameworkControlRequest
+	}
+	var toCreate []row
+	skipped := 0
 	for i := range reqs {
 		reqs[i].ControlNumber = strings.TrimSpace(reqs[i].ControlNumber)
 		reqs[i].Description = strings.TrimSpace(reqs[i].Description)
@@ -263,11 +289,20 @@ func (s *frameworkService) BulkCreateFrameworkControls(ctx context.Context, fram
 			continue
 		}
 		key := strings.ToLower(reqs[i].ControlNumber)
-		if _, dup := seen[key]; dup {
-			problems = append(problems, fmt.Sprintf("row %d: control %q already exists in this framework or earlier in the file", i+1, reqs[i].ControlNumber))
+		if _, dup := inFile[key]; dup {
+			problems = append(problems, fmt.Sprintf("row %d: control %q appears more than once in the file", i+1, reqs[i].ControlNumber))
 			continue
 		}
-		seen[key] = struct{}{}
+		inFile[key] = struct{}{}
+		if ex, found := existing[key]; found {
+			if sameFrameworkControl(ex, reqs[i]) {
+				skipped++
+				continue
+			}
+			problems = append(problems, fmt.Sprintf("row %d: control %q already exists in this framework with different details", i+1, reqs[i].ControlNumber))
+			continue
+		}
+		toCreate = append(toCreate, row{n: i + 1, req: reqs[i]})
 	}
 	if len(problems) > 0 {
 		const maxShown = 10
@@ -275,26 +310,27 @@ func (s *frameworkService) BulkCreateFrameworkControls(ctx context.Context, fram
 		if len(shown) > maxShown {
 			shown = append(shown[:maxShown:maxShown], fmt.Sprintf("…and %d more", len(problems)-maxShown))
 		}
-		return nil, unprocessable(strings.Join(shown, "; "))
+		return nil, 0, unprocessable(strings.Join(shown, "; "))
 	}
-	created := make([]*model.AuditFrameworkControl, 0, len(reqs))
-	for i, req := range reqs {
-		fc, err := s.frameworkControlRepo.Create(ctx, frameworkID, req, createdBy)
+	created := make([]*model.AuditFrameworkControl, 0, len(toCreate))
+	for _, r := range toCreate {
+		fc, err := s.frameworkControlRepo.Create(ctx, frameworkID, r.req, createdBy)
 		if err != nil {
 			if len(created) == 0 {
-				return nil, err // nothing saved: the caller maps it (logged, generic 500)
+				return nil, 0, err // nothing saved: the caller maps it (logged, generic 500)
 			}
-			// Earlier rows are already saved, so say how many, but keep the
-			// data service's error text out of the response.
+			// Earlier rows are already saved. Keep the data service's error text
+			// out of the response, and say how to finish: re-upload the same file,
+			// which skips what is already there.
 			slog.ErrorContext(ctx, "bulk framework control create failed part-way",
-				"frameworkId", frameworkID, "row", i+1, "added", len(created), "err", err)
-			return nil, &apierror.Error{
+				"frameworkId", frameworkID, "row", r.n, "added", len(created), "err", err)
+			return nil, 0, &apierror.Error{
 				StatusCode: http.StatusConflict,
-				Body: fmt.Sprintf("%d of %d controls were added before an error stopped the upload. Reload the list to see them, then upload the remaining rows.",
-					len(created), len(reqs)),
+				Body: fmt.Sprintf("%d of %d new controls were added before an error stopped the upload at row %d. Upload the same file again: controls already added are skipped.",
+					len(created), len(toCreate), r.n),
 			}
 		}
 		created = append(created, fc)
 	}
-	return created, nil
+	return created, skipped, nil
 }

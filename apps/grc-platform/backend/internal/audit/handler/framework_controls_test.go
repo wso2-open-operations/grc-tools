@@ -41,17 +41,17 @@ type stubBulkFrameworkService struct {
 	err        error
 }
 
-func (s *stubBulkFrameworkService) BulkCreateFrameworkControls(_ context.Context, frameworkID int, reqs []model.CreateFrameworkControlRequest, _ string) ([]*model.AuditFrameworkControl, error) {
+func (s *stubBulkFrameworkService) BulkCreateFrameworkControls(_ context.Context, frameworkID int, reqs []model.CreateFrameworkControlRequest, _ string) ([]*model.AuditFrameworkControl, int, error) {
 	s.calls++
 	s.frameworkI, s.got = frameworkID, reqs
 	if s.err != nil {
-		return nil, s.err
+		return nil, 0, s.err
 	}
 	out := make([]*model.AuditFrameworkControl, len(reqs))
 	for i, r := range reqs {
 		out[i] = &model.AuditFrameworkControl{ID: i + 1, FrameworkID: frameworkID, ControlNumber: r.ControlNumber}
 	}
-	return out, nil
+	return out, 0, nil
 }
 
 // bulkRequestAs builds POST /frameworks/controls/bulk for a caller holding the

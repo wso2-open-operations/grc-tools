@@ -244,7 +244,7 @@ func (h *frameworkHandler) bulkCreateFrameworkControls(w http.ResponseWriter, r 
 		return
 	}
 	actor := auth.FromContext(r.Context()).Subject
-	controls, err := h.svc.BulkCreateFrameworkControls(r.Context(), req.FrameworkID, req.Controls, actor)
+	controls, skipped, err := h.svc.BulkCreateFrameworkControls(r.Context(), req.FrameworkID, req.Controls, actor)
 	if err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
@@ -252,5 +252,6 @@ func (h *frameworkHandler) bulkCreateFrameworkControls(w http.ResponseWriter, r 
 	response.WriteJSONValue(w, http.StatusCreated, model.FrameworkControlListResponse{
 		Controls: controls,
 		Total:    len(controls),
+		Skipped:  skipped,
 	})
 }

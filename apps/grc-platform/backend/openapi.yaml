@@ -380,7 +380,7 @@ paths:
       tags:
       - Audit Framework Controls
       summary: Add many controls to a framework
-      description: 'Validates every row first and rejects the whole request (422, row-numbered) if any row is invalid or repeats a control number already in the framework or earlier in the request. Max 200 rows. Rows are then saved one at a time; if the data service fails part-way the response is 409 saying how many were added.'
+      description: 'Validates every row first and rejects the whole request (422, row-numbered) if any row is invalid, repeats a control number earlier in the request, or reuses a control number already in the framework with different details. A row identical to an existing control is skipped and counted in skipped. Max 200 rows. New rows are then saved one at a time; if the data service fails part-way the response is 409 saying how many were added and at which row, and uploading the same file again adds the rest.'
       operationId: bulkCreateAuditFrameworkControls
       requestBody:
         required: true
@@ -5306,6 +5306,9 @@ components:
             $ref: '#/components/schemas/AuditFrameworkControl'
         total:
           type: integer
+        skipped:
+          type: integer
+          description: Bulk add only. Rows identical to an existing control, left unchanged.
     CreateFrameworkControlRequest:
       type: object
       required:

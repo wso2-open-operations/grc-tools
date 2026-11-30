@@ -39,6 +39,9 @@ type AuditFrameworkControl struct {
 type FrameworkControlListResponse struct {
 	Controls []*AuditFrameworkControl `json:"controls"`
 	Total    int                      `json:"total"`
+	// Skipped is set by the bulk add: rows identical to a control already in
+	// the framework, left as they were.
+	Skipped int `json:"skipped,omitempty"`
 }
 
 // CreateFrameworkControlRequest is the payload for
