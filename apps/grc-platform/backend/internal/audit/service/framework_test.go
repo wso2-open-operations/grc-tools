@@ -236,6 +236,23 @@ func TestBulkCreateFrameworkControls_ErrorNamesTheRow(t *testing.T) {
 	}
 }
 
+func TestFrameworkControls_ArchivedFrameworkIsRejected(t *testing.T) {
+	cr := &stubFrameworkControlRepo{}
+	fr := &stubFrameworkRepo{fw: &model.AuditFramework{ID: 1, Name: "ISO", Status: "ARCHIVED"}}
+	svc := NewFrameworkService(fr, nil, cr)
+	_, err := svc.BulkCreateFrameworkControls(context.Background(), 1, []model.CreateFrameworkControlRequest{validControl("A-1")}, "a@b.c")
+	if got := statusOf(err); got != http.StatusUnprocessableEntity {
+		t.Errorf("bulk: status = %d, want 422", got)
+	}
+	_, err = svc.CreateFrameworkControl(context.Background(), 1, validControl("A-1"), "a@b.c")
+	if got := statusOf(err); got != http.StatusUnprocessableEntity {
+		t.Errorf("single: status = %d, want 422", got)
+	}
+	if len(cr.created) != 0 {
+		t.Errorf("nothing should be written, got %d", len(cr.created))
+	}
+}
+
 func TestBulkCreateFrameworkControls_UnknownFramework(t *testing.T) {
 	svc, _ := newBulkSvc()
 	_, err := svc.BulkCreateFrameworkControls(context.Background(), 99, []model.CreateFrameworkControlRequest{validControl("A-1")}, "a@b.c")

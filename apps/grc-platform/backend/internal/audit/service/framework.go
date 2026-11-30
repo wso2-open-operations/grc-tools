@@ -210,7 +210,27 @@ func (s *frameworkService) CreateFrameworkControl(ctx context.Context, framework
 	if msg := validateFrameworkControl(req); msg != "" {
 		return nil, &apierror.Error{StatusCode: http.StatusUnprocessableEntity, Body: msg}
 	}
+	if err := s.requireActiveFramework(ctx, frameworkID); err != nil {
+		return nil, err
+	}
 	return s.frameworkControlRepo.Create(ctx, frameworkID, req, createdBy)
+}
+
+// requireActiveFramework 404s an unknown framework and 422s an archived one,
+// matching CreateAudit: an archived framework is frozen, so it takes no new
+// controls either.
+func (s *frameworkService) requireActiveFramework(ctx context.Context, frameworkID int) error {
+	fw, err := s.frameworkRepo.GetByID(ctx, frameworkID)
+	if err != nil {
+		return err
+	}
+	if fw == nil {
+		return &apierror.Error{StatusCode: http.StatusNotFound, Body: "framework not found"}
+	}
+	if fw.Status != "ACTIVE" {
+		return &apierror.Error{StatusCode: http.StatusUnprocessableEntity, Body: "framework is archived"}
+	}
+	return nil
 }
 
 func (s *frameworkService) BulkCreateFrameworkControls(ctx context.Context, frameworkID int, reqs []model.CreateFrameworkControlRequest, createdBy string) ([]*model.AuditFrameworkControl, error) {
@@ -223,12 +243,8 @@ func (s *frameworkService) BulkCreateFrameworkControls(ctx context.Context, fram
 	if len(reqs) > maxBulkFrameworkControls {
 		return nil, unprocessable(fmt.Sprintf("controls must not exceed %d items per request", maxBulkFrameworkControls))
 	}
-	fw, err := s.frameworkRepo.GetByID(ctx, frameworkID)
-	if err != nil {
+	if err := s.requireActiveFramework(ctx, frameworkID); err != nil {
 		return nil, err
-	}
-	if fw == nil {
-		return nil, &apierror.Error{StatusCode: http.StatusNotFound, Body: "framework not found"}
 	}
 	existing, err := s.frameworkControlRepo.ListCurrent(ctx, frameworkID)
 	if err != nil {
