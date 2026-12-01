@@ -160,3 +160,112 @@ func TestRandomStartDelayIsBounded(t *testing.T) {
 		}
 	}
 }
+
+// fakeChecker is a likelihoodChecker with canned answers, recording calls.
+type fakeChecker struct {
+	already    map[int]bool
+	suggestErr map[int]error
+	score      int
+
+	suggested  []int
+	unresolved []int
+	noChange   []int
+}
+
+func (f *fakeChecker) Suggest(_ context.Context, req model.SuggestLikelihoodRequest) (*model.SuggestLikelihoodResponse, error) {
+	f.suggested = append(f.suggested, req.SourceRegisterID)
+	if err := f.suggestErr[req.SourceRegisterID]; err != nil {
+		return nil, err
+	}
+	return &model.SuggestLikelihoodResponse{Score: f.score}, nil
+}
+
+func (f *fakeChecker) CheckedThisQuarter(_ context.Context, id int, _ time.Time) (bool, error) {
+	return f.already[id], nil
+}
+
+func (f *fakeChecker) CreateUnresolvedSuggestion(_ context.Context, id int, _ *model.SuggestLikelihoodResponse) error {
+	f.unresolved = append(f.unresolved, id)
+	return nil
+}
+
+func (f *fakeChecker) RecordNoChangeCheck(_ context.Context, id int, _ *model.SuggestLikelihoodResponse) error {
+	f.noChange = append(f.noChange, id)
+	return nil
+}
+
+type fakeLister struct{ ids []int }
+
+func (f fakeLister) List(_ context.Context, _ model.ListRisksFilter) (*model.RiskListPage, error) {
+	// A single page: the sweep stops once offset reaches Total.
+	page := &model.RiskListPage{Total: len(f.ids)}
+	for _, id := range f.ids {
+		page.Items = append(page.Items, &model.RiskListItem{ID: id})
+	}
+	return page, nil
+}
+
+// fakeDetails returns a risk whose effective likelihood is 2. The risk id is
+// reused as SourceRegisterID so the fake checker can tell requests apart.
+type fakeDetails struct{}
+
+func (fakeDetails) GetByID(_ context.Context, id int) (*model.RiskDetail, error) {
+	return &model.RiskDetail{
+		RiskTitle:        "t",
+		RiskDescription:  "d",
+		SourceRegisterID: id,
+		RiskCategories:   []model.RiskCategory{{ID: 1}},
+		EffectiveScore:   &model.RiskScore{Likelihood: 2},
+	}, nil
+}
+
+func TestRunOnceSweep(t *testing.T) {
+	// Per risk id:
+	// 1: already checked this quarter -> skipped, no paid call
+	// 2: model agrees with the current score -> no-change row
+	// 3: model disagrees -> unresolved suggestion
+	// 4: gateway error -> skipped, nothing written
+	already := map[int]bool{1: true}
+	suggestErr := map[int]error{4: errors.New("gateway down")}
+	run := func(score int, ids ...int) *fakeChecker {
+		c := &fakeChecker{already: already, suggestErr: suggestErr, score: score}
+		j := NewLikelihoodRecheckJob(fakeLister{ids}, fakeDetails{}, c, func() bool { return true })
+		j.now = func() time.Time { return utc(2026, time.December, 25) }
+		if err := j.RunOnce(context.Background()); err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+		return c
+	}
+
+	t.Run("changed score writes an unresolved suggestion", func(t *testing.T) {
+		c := run(3, 1, 3, 4)
+		if want := []int{3, 4}; len(c.suggested) != 2 || c.suggested[0] != want[0] || c.suggested[1] != want[1] {
+			t.Errorf("suggested = %v, want %v (risk 1 was already checked)", c.suggested, want)
+		}
+		if len(c.unresolved) != 1 || c.unresolved[0] != 3 {
+			t.Errorf("unresolved = %v, want [3] (risk 4 errored)", c.unresolved)
+		}
+		if len(c.noChange) != 0 {
+			t.Errorf("noChange = %v, want none", c.noChange)
+		}
+	})
+
+	t.Run("unchanged score records a no-change check", func(t *testing.T) {
+		c := run(2, 2, 3)
+		if len(c.noChange) != 2 || len(c.unresolved) != 0 {
+			t.Errorf("noChange = %v unresolved = %v, want two no-change rows", c.noChange, c.unresolved)
+		}
+	})
+
+	t.Run("outside the window nothing runs", func(t *testing.T) {
+		c := &fakeChecker{score: 3}
+		j := NewLikelihoodRecheckJob(fakeLister{[]int{3}}, fakeDetails{}, c, func() bool { return true })
+		j.now = func() time.Time { return utc(2026, time.November, 1) }
+		if err := j.RunOnce(context.Background()); err != nil {
+			t.Fatalf("RunOnce: %v", err)
+		}
+		if len(c.suggested) != 0 {
+			t.Errorf("suggested = %v, want none outside the window", c.suggested)
+		}
+	})
+}

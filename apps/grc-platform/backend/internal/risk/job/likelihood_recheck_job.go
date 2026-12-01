@@ -88,6 +88,17 @@ type LikelihoodRecheckJob struct {
 	// startDelay picks how long RunScheduled waits before sweeping. It is a
 	// field so tests can make it instant and deterministic.
 	startDelay func() time.Duration
+
+	// now is the clock; nil means time.Now. A field so tests can place a run
+	// inside the re-check window on any date.
+	now func() time.Time
+}
+
+func (j *LikelihoodRecheckJob) clock() time.Time {
+	if j.now != nil {
+		return j.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // NewLikelihoodRecheckJob constructs a LikelihoodRecheckJob. enabled is
@@ -165,7 +176,7 @@ func (j *LikelihoodRecheckJob) runOnce(parent context.Context) (runErr error) {
 		return nil
 	}
 
-	now := time.Now().UTC()
+	now := j.clock()
 	quarterStart, quarterEnd := quarterBounds(now)
 	if !inRecheckWindow(now, quarterEnd) {
 		return nil

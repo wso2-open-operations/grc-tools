@@ -142,8 +142,12 @@ func (d *Deps) handleCreateRisk(w http.ResponseWriter, r *http.Request) {
 	if err := d.CategorySuggestion.RecordDecision(r.Context(), result.ID, req.AICategorySuggestion, req.RiskCategoryIDs, createdBy); err != nil {
 		slog.Error("record category suggestion decision", "risk_id", result.ID, "err", err)
 	}
-	if err := d.LikelihoodSuggestion.RecordDecision(r.Context(), result.ID, req.AILikelihoodSuggestion, req.Likelihood, createdBy); err != nil {
-		slog.Error("record likelihood suggestion decision", "risk_id", result.ID, "err", err)
+	// Skipped when the feature is off: nothing was suggested, and the pending
+	// lookup inside RecordDecision would only add an entity call to every save.
+	if d.LikelihoodSuggestionEnabled {
+		if err := d.LikelihoodSuggestion.RecordDecision(r.Context(), result.ID, req.AILikelihoodSuggestion, req.Likelihood, createdBy); err != nil {
+			slog.Error("record likelihood suggestion decision", "risk_id", result.ID, "err", err)
+		}
 	}
 	if err := d.ActionPlanSuggestion.RecordDecision(r.Context(), result.ID, req.AIActionPlanSuggestion, createdBy); err != nil {
 		slog.Error("record action plan suggestion decision", "risk_id", result.ID, "err", err)
