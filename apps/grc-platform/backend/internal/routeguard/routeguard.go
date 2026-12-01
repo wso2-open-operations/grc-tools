@@ -64,6 +64,10 @@ var externalVisible = map[string]bool{
 	"GET /api/v1/audits/users":                false,
 	"GET /api/v1/audits/auditor-candidates":   false,
 
+	// Framework bulk add: admin-only, kept in its own block so gofmt does not
+	// realign the lookup entries above (they change in other PRs).
+	"POST /api/v1/audits/frameworks/controls/bulk": false,
+
 	// ── Audit Hub: ops trigger ───────────────────────────────────────────────
 	"POST /api/v1/audits/reminders/run": false,
 

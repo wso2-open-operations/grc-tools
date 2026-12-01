@@ -39,6 +39,9 @@ type AuditFrameworkControl struct {
 type FrameworkControlListResponse struct {
 	Controls []*AuditFrameworkControl `json:"controls"`
 	Total    int                      `json:"total"`
+	// Skipped is set by the bulk add: rows identical to a control already in
+	// the framework, left as they were.
+	Skipped int `json:"skipped,omitempty"`
 }
 
 // CreateFrameworkControlRequest is the payload for
@@ -51,4 +54,12 @@ type CreateFrameworkControlRequest struct {
 	RequirementType     string  `json:"requirementType"` // DESIGN | OE
 	ControlType         string  `json:"controlType"`     // CONFIG | NON_CONFIG
 	Scope               string  `json:"scope"`           // COMMON | PRODUCT_SPECIFIC
+}
+
+// BulkCreateFrameworkControlsRequest is the payload for
+// POST /api/v1/audits/frameworks/controls/bulk. Every row is validated before
+// any is written, so a bad row rejects the whole file.
+type BulkCreateFrameworkControlsRequest struct {
+	FrameworkID int                             `json:"frameworkId"`
+	Controls    []CreateFrameworkControlRequest `json:"controls"`
 }
