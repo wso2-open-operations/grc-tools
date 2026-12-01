@@ -145,6 +145,11 @@ func (r *riskAssessmentRepo) CreateRiskAssessment(ctx context.Context, riskID in
 			return nil, fmt.Errorf("risk_assessment.Create update risk: %w", err)
 		}
 	}
+	if req.ImplementationDate != nil {
+		if err = resolveEscalationsIfNotOverdue(ctx, tx, riskID, req.CreatedBy); err != nil {
+			return nil, err
+		}
+	}
 	// The risk's own plan is its first STANDARD one — the same pick as
 	// risk.Update, so the owner written here is the one the risk shows.
 	if req.ActionOwnerID != nil {

@@ -772,7 +772,8 @@ type SearchRisksRequest struct {
 	EnvironmentKeys []string `json:"environmentKeys"` // PRODUCTION | NON_PRODUCTION | DR
 	PlatformIDs     []int    `json:"platformIds"`
 
-	// OpenEscalationOnly restricts to risks carrying an unresolved escalation.
+	// OpenEscalationOnly restricts to risks carrying an unresolved escalation
+	// whose implementation date is still in the past.
 	// This is what the Overdue Risks tab filters on, deliberately *not* the
 	// ESCALATED workflow status: management's comment returns the risk to
 	// APPROVED while the escalation stays OPEN, so the risk must remain

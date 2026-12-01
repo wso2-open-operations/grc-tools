@@ -204,7 +204,11 @@ func (r *riskRepo) SearchRisks(ctx context.Context, req domain.SearchRisksReques
 		}
 	}
 	if req.OpenEscalationOnly {
-		where += " AND EXISTS (SELECT 1 FROM risk_escalation e WHERE e.risk_id = r.id AND e.status = 'OPEN')"
+		// The date check also drops escalations left OPEN on a risk whose
+		// implementation_date was moved out before escalations were resolved
+		// on date change; the tab lists overdue risks only.
+		where += " AND r.implementation_date IS NOT NULL AND r.implementation_date < CURDATE()" +
+			" AND EXISTS (SELECT 1 FROM risk_escalation e WHERE e.risk_id = r.id AND e.status = 'OPEN')"
 	}
 	if req.ExcludeOpenEscalation {
 		where += " AND NOT EXISTS (SELECT 1 FROM risk_escalation e WHERE e.risk_id = r.id AND e.status = 'OPEN')"
@@ -743,6 +747,12 @@ func (r *riskRepo) UpdateRisk(ctx context.Context, id int, req domain.UpdateRisk
 		}
 	}
 
+	if req.ImplementationDate != nil {
+		if err = resolveEscalationsIfNotOverdue(ctx, tx, id, req.UpdatedBy); err != nil {
+			return nil, err
+		}
+	}
+
 	for _, e := range req.ChangeLog {
 		action := e.Action
 		if action == "" {
@@ -1168,4 +1178,36 @@ func (r *riskRepo) detailAssessments(ctx context.Context, id int) ([]domain.Risk
 		out = append(out, *a)
 	}
 	return out, rows.Err()
+}
+
+// resolveEscalationsIfNotOverdue closes the risk's OPEN escalations once its
+// implementation_date is no longer in the past. The Overdue Risks tab lists
+// risks by open escalation, not by date (see ListRisksFilter.OpenEscalationOnly),
+// so without this a risk whose due date was moved out would keep showing there
+// as "Due in 30d". It reads the stored date, so it must run after the date has
+// been written, in the same transaction. A risk still ESCALATED is returned to
+// APPROVED, as the escalation-comment path does, so it is never left ESCALATED
+// with no open escalation. A risk the edit sent elsewhere (e.g. to
+// PENDING_AMENDMENT) is left in that status.
+func resolveEscalationsIfNotOverdue(ctx context.Context, tx *sql.Tx, riskID int, updatedBy string) error {
+	res, err := tx.ExecContext(ctx, `
+		UPDATE risk_escalation e
+		JOIN risk r ON r.id = e.risk_id
+		SET e.status = 'RESOLVED', e.updated_by = ?
+		WHERE e.risk_id = ? AND e.status = 'OPEN'
+		  AND r.implementation_date IS NOT NULL AND r.implementation_date >= CURDATE()`,
+		updatedBy, riskID)
+	if err != nil {
+		return fmt.Errorf("risk: resolve escalations on date change: %w", err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE risk SET workflow_status = 'APPROVED', updated_by = ?, updated_at = NOW()
+		WHERE id = ? AND workflow_status = 'ESCALATED'`,
+		updatedBy, riskID); err != nil {
+		return fmt.Errorf("risk: revert ESCALATED on date change: %w", err)
+	}
+	return nil
 }
