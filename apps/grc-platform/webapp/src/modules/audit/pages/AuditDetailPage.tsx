@@ -35,7 +35,7 @@ import {
   Settings,
 } from "@wso2/oxygen-ui-icons-react";
 import { useEffect, useMemo, useState, type JSX } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 import FilterPanel from "@modules/audit/components/FilterPanel";
 import AuditStatusChip from "@modules/audit/components/AuditStatusChip";
 import ControlsTable, { ColumnPicker } from "@modules/audit/components/ControlsTable";
@@ -104,6 +104,7 @@ const ENDING_SOON_DAYS = 14;
 
 export default function AuditDetailPage(): JSX.Element {
   const navigate = useNavigate();
+  const location = useLocation();
   const { auditId: auditIdParam } = useParams<{ auditId: string }>();
   const auditId = parseInt(auditIdParam ?? "0", 10);
 
@@ -232,12 +233,13 @@ export default function AuditDetailPage(): JSX.Element {
     activeFilterCount(filters) > 0 ||
     search.trim().length > 0;
 
-  // Return to the framework-scoped audit list the user likely came from
-  // (AuditsListPage's drilled view, /audit/audits?framework=<id>) rather than
-  // always dropping back to the top-level framework overview — the audit's
-  // own framework id is already loaded, so no navigation state needs threading.
-  const handleBack = () =>
-    void navigate(auditPaths.list(audit?.framework.id));
+  // Return to the list exactly as the user left it (their own status and
+  // framework filters). With no in-app history (direct link, refresh in a
+  // new tab) fall back to the unfiltered list.
+  const handleBack = () => {
+    if (location.key !== "default") void navigate(-1);
+    else void navigate(auditPaths.list());
+  };
 
   // Days-left pill for active audits.
   const remaining = audit?.status === "ACTIVE" ? daysLeft(audit.periodEnd) : null;
