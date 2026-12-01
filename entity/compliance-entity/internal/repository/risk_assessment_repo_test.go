@@ -279,10 +279,14 @@ func TestCreateRiskAssessment_ResolvesEscalationWhenDateMovedOut(t *testing.T) {
 	expectScoreLookup(mock)
 	mock.ExpectBegin()
 	mock.ExpectExec(re("INSERT INTO risk_assessment")).WillReturnResult(sqlmock.NewResult(9, 1))
-	mock.ExpectExec(re("UPDATE risk SET implementation_date = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(re("UPDATE risk_escalation e JOIN risk r")).
+	mock.ExpectExec(re("UPDATE risk SET implementation_date = ?, updated_by = ?, updated_at = NOW() WHERE id = ?")).
+		WithArgs("2099-01-01", "u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(re("UPDATE risk_escalation e JOIN risk r ON r.id = e.risk_id SET e.status = 'RESOLVED', e.updated_by = ? "+
+		"WHERE e.risk_id = ? AND e.status = 'OPEN' "+
+		"AND r.implementation_date IS NOT NULL AND r.implementation_date >= CURDATE()")).
 		WithArgs("u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(re("UPDATE risk SET workflow_status = 'APPROVED'")).
+	mock.ExpectExec(re("UPDATE risk SET workflow_status = 'APPROVED', updated_by = ?, updated_at = NOW() "+
+		"WHERE id = ? AND workflow_status = 'ESCALATED'")).
 		WithArgs("u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	expectAssessmentReadBack(mock)
