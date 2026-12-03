@@ -17,9 +17,11 @@
 package handler
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
-	"strings"
+	"sort"
+	"sync"
 	"time"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/response"
@@ -38,15 +40,9 @@ const (
 	// exportWriteTimeout replaces the server-wide write deadline for one export,
 	// which can legitimately take longer than an ordinary request.
 	exportWriteTimeout = 5 * time.Minute
+	// exportDetailConcurrency bounds the per-risk detail lookups in flight at once.
+	exportDetailConcurrency = 8
 )
-
-// riskExportHeader is the CSV header row; riskExportRecord emits the same
-// columns in the same order.
-var riskExportHeader = []string{
-	"Risk Code", "Title", "Register", "Residual Level", "Status", "Risk Type",
-	"Treatment Strategy", "Owner", "Assigner", "Due Date", "Submitted Date",
-	"Customer", "Platforms", "Environments", "Rejection Stage", "Rejection Comment",
-}
 
 // handleExportRisks serves GET /api/v1/risks/export.
 //
@@ -93,53 +89,102 @@ func (d *Deps) handleExportRisks(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// The list rows are small, so every page is collected up front. That lets the
+	// export group risks by register template, each template having its own
+	// columns, before the heavier per-risk detail is fetched and streamed.
+	items := page.Items
+	for len(items) < page.Total && len(page.Items) > 0 {
+		filter.Offset += len(page.Items)
+		var err error
+		if page, err = d.Risk.List(r.Context(), filter); err != nil {
+			response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
+			return
+		}
+		items = append(items, page.Items...)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		return templateRank(items[i].RegisterTemplate) < templateRank(items[j].RegisterTemplate)
+	})
+
 	fileName := "risk-report-" + time.Now().UTC().Format("2006-01-02") + ".csv"
 	cw := csvexport.Begin(w, fileName, exportWriteTimeout)
-	_ = cw.Write(riskExportHeader)
-
 	flusher, _ := w.(http.Flusher)
-	for {
-		d.enrichListItems(r.Context(), page.Items)
-		for _, it := range page.Items {
-			_ = cw.Write(riskExportRecord(it))
+
+	layout := exportLayoutFor("")
+	wroteBlock := false
+	now := time.Now().UTC()
+	for lo := 0; lo < len(items); lo += exportPageSize {
+		chunk := items[lo:min(lo+exportPageSize, len(items))]
+		details, err := d.loadExportDetails(r.Context(), chunk)
+		if err != nil {
+			// Headers are gone once the first block is out; all that's left is to
+			// cut the stream short and say so in the log.
+			if !wroteBlock {
+				response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
+				return
+			}
+			slog.ErrorContext(r.Context(), "risk export aborted mid-stream", "offset", lo, "error", err)
+			return
+		}
+		for i, it := range chunk {
+			l := exportLayoutFor(it.RegisterTemplate)
+			if !wroteBlock || l.name != layout.name {
+				if wroteBlock {
+					_ = cw.Write(nil) // blank line between template blocks
+				}
+				layout = l
+				_ = cw.Write(layout.header)
+				wroteBlock = true
+			}
+			_ = cw.Write(layout.record(details[i], now))
 		}
 		cw.Flush()
 		if flusher != nil {
 			flusher.Flush()
 		}
-
-		filter.Offset += len(page.Items)
-		if len(page.Items) == 0 || filter.Offset >= page.Total {
-			return
-		}
-		var err error
-		if page, err = d.Risk.List(r.Context(), filter); err != nil {
-			// Headers are gone; all that's left is to cut the stream short and
-			// say so in the log. The client sees a truncated download.
-			slog.ErrorContext(r.Context(), "risk export aborted mid-stream", "offset", filter.Offset, "error", err)
-			return
-		}
+	}
+	if !wroteBlock {
+		// Nothing matched: still hand back a header so the file isn't empty.
+		_ = cw.Write(layout.header)
+		cw.Flush()
 	}
 }
 
-// riskExportRecord renders one risk as a CSV row.
-func riskExportRecord(it *model.RiskListItem) []string {
-	return []string{
-		csvexport.SafeCell(it.RiskCode),
-		csvexport.SafeCell(it.RiskTitle),
-		csvexport.SafeCell(it.SourceRegisterName),
-		csvexport.SafeCell(it.RiskLevel),
-		csvexport.SafeCell(it.WorkflowStatus),
-		csvexport.SafeCell(it.RiskType),
-		csvexport.SafeCell(csvexport.Deref(it.TreatmentStrategy)),
-		csvexport.SafeCell(it.OwnerName),
-		csvexport.SafeCell(it.AssignerName),
-		csvexport.SafeCell(csvexport.Date(csvexport.Deref(it.ImplementationDate))),
-		csvexport.SafeCell(csvexport.Date(it.CreatedAt)),
-		csvexport.SafeCell(csvexport.Deref(it.CustomerName)),
-		csvexport.SafeCell(strings.Join(it.PlatformNames, "; ")),
-		csvexport.SafeCell(strings.Join(it.Environments, "; ")),
-		csvexport.SafeCell(csvexport.Deref(it.RejectionStage)),
-		csvexport.SafeCell(csvexport.Deref(it.RejectionComment)),
+// loadExportDetails fetches the full risk behind each list row — the list lacks
+// most of what a register's columns need — with a few lookups in flight at once,
+// then resolves every person's name in one directory batch.
+func (d *Deps) loadExportDetails(ctx context.Context, items []*model.RiskListItem) ([]*model.RiskDetail, error) {
+	out := make([]*model.RiskDetail, len(items))
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		firstErr error
+	)
+	sem := make(chan struct{}, exportDetailConcurrency)
+	for i, it := range items {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer func() { <-sem; wg.Done() }()
+			detail, err := d.Risk.GetByID(ctx, it.ID)
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+				return
+			}
+			if detail == nil {
+				detail = detailFromListItem(it)
+			}
+			out[i] = detail
+		}()
 	}
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	d.enrichDetails(ctx, out)
+	return out, nil
 }
