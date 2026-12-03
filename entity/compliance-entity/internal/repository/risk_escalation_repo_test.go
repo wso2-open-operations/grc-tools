@@ -51,7 +51,7 @@ const resolveAnsweredSQL = "UPDATE risk_escalation SET status = 'RESOLVED'"
 func TestEscalate_Reescalate_ResolvesAnsweredThenEscalates(t *testing.T) {
 	r, mock := newEscalationRepoMock(t)
 	mock.ExpectBegin()
-	mock.ExpectExec(re(resolveAnsweredSQL)).WithArgs("by-1", 63).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(re(resolveAnsweredSQL)).WithArgs("by-1", 63, migrationEscalationMarker).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(re("SELECT COUNT(*) FROM risk_escalation WHERE risk_id = ? AND status = 'OPEN'")).
 		WithArgs(63).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
 	mock.ExpectExec(re("UPDATE risk SET workflow_status = 'ESCALATED'")).
@@ -75,12 +75,43 @@ func TestEscalate_Reescalate_ResolvesAnsweredThenEscalates(t *testing.T) {
 	}
 }
 
+// The bulk import leaves a placeholder OPEN escalation (no decision) on an
+// overdue APPROVED risk. A manual re-escalation resolves it by its created_by
+// marker so the click yields a real ESCALATED risk instead of a conflict.
+func TestEscalate_Reescalate_ResolvesMigrationPlaceholder(t *testing.T) {
+	r, mock := newEscalationRepoMock(t)
+	mock.ExpectBegin()
+	mock.ExpectExec(re("OR created_by = ?")).
+		WithArgs("by-1", 238, "risk-sheet-migration").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(re("SELECT COUNT(*) FROM risk_escalation")).
+		WithArgs(238).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
+	mock.ExpectExec(re("UPDATE risk SET workflow_status = 'ESCALATED'")).
+		WithArgs("by-1", 238).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(re("INSERT INTO risk_escalation")).WillReturnResult(sqlmock.NewResult(40, 1))
+	mock.ExpectCommit()
+	mock.ExpectQuery(re("FROM risk_escalation WHERE id = ? AND risk_id = ?")).
+		WithArgs(40, 238).
+		WillReturnRows(sqlmock.NewRows(escalationCols).
+			AddRow(40, 238, nil, nil, nil, nil, nil, "OPEN", "by-1", "by-1", time.Now(), time.Now()))
+
+	e, err := r.Escalate(context.Background(), 238, domain.CreateRiskEscalationRequest{CreatedBy: "by-1", Reescalate: true})
+	if err != nil {
+		t.Fatalf("Escalate: %v", err)
+	}
+	if e.ID != 40 {
+		t.Errorf("got escalation %+v, want new #40", e)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Error(err)
+	}
+}
+
 // Still-unanswered OPEN escalation: the resolve step skips it, the guard
 // fires, and the transaction rolls back without touching the risk.
 func TestEscalate_Reescalate_UnansweredStillConflicts(t *testing.T) {
 	r, mock := newEscalationRepoMock(t)
 	mock.ExpectBegin()
-	mock.ExpectExec(re(resolveAnsweredSQL)).WithArgs("by-1", 63).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(re(resolveAnsweredSQL)).WithArgs("by-1", 63, migrationEscalationMarker).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectQuery(re("SELECT COUNT(*) FROM risk_escalation")).
 		WithArgs(63).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(1))
 	mock.ExpectRollback()

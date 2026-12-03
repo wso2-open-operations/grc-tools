@@ -82,6 +82,10 @@ func (r *riskEscalationRepo) CreateRiskEscalation(ctx context.Context, riskID in
 	return r.GetRiskEscalationByID(ctx, riskID, int(id))
 }
 
+// migrationEscalationMarker is the created_by the bulk risk import stamps on
+// its overdue-suppression escalations (bulkimport.marker in grc-platform).
+const migrationEscalationMarker = "risk-sheet-migration"
+
 // Escalate performs the whole escalation as one transaction: reject if the risk
 // already has an OPEN escalation (APPROVED alone doesn't rule this out —
 // a commented escalation returns the risk to APPROVED without resolving
@@ -108,13 +112,17 @@ func (r *riskEscalationRepo) Escalate(ctx context.Context, riskID int, req domai
 	//
 	// A manual re-escalation (req.Reescalate) first resolves the escalations
 	// that were already answered, in this same transaction, so compliance can
-	// escalate and comment again on a risk that is still overdue. An OPEN
-	// escalation with no decision is left alone and still hits the check below.
+	// escalate and comment again on a risk that is still overdue. It also
+	// resolves the placeholder escalation the bulk risk import leaves on an
+	// overdue APPROVED risk (it only suppresses the daily job, nobody can
+	// comment on it), so the click gives a real ESCALATED risk with a Review
+	// button. Any other OPEN escalation with no decision still hits the check below.
 	if req.Reescalate {
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE risk_escalation SET status = 'RESOLVED', updated_by = ?
-			 WHERE risk_id = ? AND status = 'OPEN' AND decision IS NOT NULL AND decision <> ''`,
-			req.CreatedBy, riskID); err != nil {
+			 WHERE risk_id = ? AND status = 'OPEN'
+			   AND ((decision IS NOT NULL AND decision <> '') OR created_by = ?)`,
+			req.CreatedBy, riskID, migrationEscalationMarker); err != nil {
 			return nil, fmt.Errorf("risk_escalation.Escalate resolve answered: %w", err)
 		}
 	}
