@@ -216,7 +216,7 @@ func (d *Deps) handleUpdateActionPlanStep(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if err := d.ActionPlan.UpdateStep(r.Context(), riskID, planID, stepID, req, by,
-		canOverrideAssigneeIn(r.Context(), registerID)); err != nil {
+		canCompleteActionItemsIn(r.Context(), registerID)); err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}
@@ -264,7 +264,7 @@ func (d *Deps) handleCompleteActionPlan(w http.ResponseWriter, r *http.Request) 
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}
-	plan, err := d.ActionPlan.Complete(r.Context(), riskID, planID, by, canOverrideAssigneeIn(r.Context(), registerID))
+	plan, err := d.ActionPlan.Complete(r.Context(), riskID, planID, by, canCompleteActionItemsIn(r.Context(), registerID))
 	if err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return

@@ -58,8 +58,9 @@ const sniffPeekBytes = 512
 //     scoped to the risk's source register, and being the risk's assigner
 //     (or the compliance-admin override), via requireRiskAssigner.
 //   - FINAL_APPROVAL_ATTACHMENT ("Risk Action Plan Completion Attachment"):
-//     the action owner, before "Complete Action Plan" — identity-only, no
-//     privilege check, the same gate handleCompleteActionPlan uses.
+//     the action owner, or anyone who may complete action items in the risk's
+//     register (canCompleteActionItemsIn), before "Complete Action Plan" — the
+//     same gate handleCompleteActionPlan uses.
 func (d *Deps) handleUploadRiskEvidence(w http.ResponseWriter, r *http.Request) {
 	by, ok := requireCallerUUID(w, r)
 	if !ok {
@@ -101,12 +102,15 @@ func (d *Deps) handleUploadRiskEvidence(w http.ResponseWriter, r *http.Request) 
 			response.WriteError(w, http.StatusBadRequest, "actionPlanId is required for FINAL_APPROVAL_ATTACHMENT")
 			return
 		}
-		// Identity gate: only the plan's own action owner (or the
-		// compliance-admin override) may attach its completion evidence —
-		// GetByID(riskID, planID) also 404s if the plan isn't this risk's.
-		// Deliberately no privilege check: RISK_COMPLETE_ACTION_STEPS was
-		// retired with the action-owner role (see handleUpdateActionPlanStep),
-		// because an Action Owner may be any employee and hold no role at all.
+		// Identity gate: the plan's own action owner, or anyone who may complete
+		// action items in this register (Risk Assigner, compliance admin), may
+		// attach its completion evidence — GetByID(riskID, planID) also 404s if
+		// the plan isn't this risk's. An Action Owner needs no privilege:
+		// RISK_COMPLETE_ACTION_STEPS was retired with the action-owner role (see
+		// handleUpdateActionPlanStep), because an Action Owner may be any
+		// employee and hold no role at all. It must stay in step with
+		// handleCompleteActionPlan, or an assigner could finish every step and
+		// then be unable to attach the evidence the plan completion requires.
 		plan, err := d.ActionPlan.GetByID(r.Context(), riskID, *actionPlanID)
 		if err != nil {
 			response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
@@ -117,7 +121,7 @@ func (d *Deps) handleUploadRiskEvidence(w http.ResponseWriter, r *http.Request) 
 			response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 			return
 		}
-		if !canOverrideAssigneeIn(r.Context(), registerID) {
+		if !canCompleteActionItemsIn(r.Context(), registerID) {
 			callerID, err := d.callerUserID(r.Context())
 			if err != nil {
 				response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
