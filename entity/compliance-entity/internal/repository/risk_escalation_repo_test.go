@@ -81,7 +81,9 @@ func TestEscalate_Reescalate_ResolvesAnsweredThenEscalates(t *testing.T) {
 func TestEscalate_Reescalate_ResolvesMigrationPlaceholder(t *testing.T) {
 	r, mock := newEscalationRepoMock(t)
 	mock.ExpectBegin()
-	mock.ExpectExec(re("OR created_by = ?")).
+	mock.ExpectExec(re("UPDATE risk_escalation SET status = 'RESOLVED', updated_by = ? "+
+		"WHERE risk_id = ? AND status = 'OPEN' "+
+		"AND ((decision IS NOT NULL AND decision <> '') OR created_by = ?)")).
 		WithArgs("by-1", 238, "risk-sheet-migration").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectQuery(re("SELECT COUNT(*) FROM risk_escalation")).
 		WithArgs(238).WillReturnRows(sqlmock.NewRows([]string{"n"}).AddRow(0))
