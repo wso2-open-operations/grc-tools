@@ -106,6 +106,19 @@ func (d *Deps) handleExportRisks(w http.ResponseWriter, r *http.Request) {
 		return templateRank(items[i].RegisterTemplate) < templateRank(items[j].RegisterTemplate)
 	})
 
+	// The first chunk's details are loaded before the response starts: Begin
+	// commits the 200 status, so a failure after it could no longer be reported
+	// as an error. Later chunks can only abort the stream.
+	var firstDetails []*model.RiskDetail
+	if len(items) > 0 {
+		var err error
+		firstDetails, err = d.loadExportDetails(r.Context(), items[:min(exportPageSize, len(items))])
+		if err != nil {
+			response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
+			return
+		}
+	}
+
 	fileName := "risk-report-" + time.Now().UTC().Format("2006-01-02") + ".csv"
 	cw := csvexport.Begin(w, fileName, exportWriteTimeout)
 	flusher, _ := w.(http.Flusher)
@@ -115,16 +128,16 @@ func (d *Deps) handleExportRisks(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	for lo := 0; lo < len(items); lo += exportPageSize {
 		chunk := items[lo:min(lo+exportPageSize, len(items))]
-		details, err := d.loadExportDetails(r.Context(), chunk)
-		if err != nil {
-			// Headers are gone once the first block is out; all that's left is to
-			// cut the stream short and say so in the log.
-			if !wroteBlock {
-				response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
+		details := firstDetails
+		if lo > 0 {
+			var err error
+			details, err = d.loadExportDetails(r.Context(), chunk)
+			if err != nil {
+				// Headers are gone; all that's left is to cut the stream short
+				// and say so in the log.
+				slog.ErrorContext(r.Context(), "risk export aborted mid-stream", "offset", lo, "error", err)
 				return
 			}
-			slog.ErrorContext(r.Context(), "risk export aborted mid-stream", "offset", lo, "error", err)
-			return
 		}
 		for i, it := range chunk {
 			l := exportLayoutFor(it.RegisterTemplate)
