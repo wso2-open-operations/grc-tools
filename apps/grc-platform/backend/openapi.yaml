@@ -2620,6 +2620,44 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/v1/risks/categories/suggest:
+    post:
+      tags:
+      - Risk AI Suggestions
+      summary: Suggest a risk category
+      description: >-
+        Add/Edit Risk form's "Suggest category" button. Asks Claude (via the WSO2 AI Gateway) to pick one of the existing
+        risk categories from the title, description and compliance references. Advisory and stateless: nothing is persisted by this
+        call. Send the suggestion back as ai_category_suggestion on the risk create/update request so its decision is recorded.
+        Requires VIEW_RISKS, CREATE_RISK or MANAGE_RISK_HUB. Answers 404 unless AI_CATEGORIZATION_ENABLED is "true".
+      operationId: suggestRiskCategory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestCategoryRequest'
+      responses:
+        '200':
+          description: The suggestion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuggestCategoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The feature is switched off (its AI_*_ENABLED flag is not "true")
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /api/v1/risks/categories/{id}:
     put:
       tags:
@@ -4433,6 +4471,114 @@ paths:
                 $ref: '#/components/schemas/Error'
         '503':
           description: The reminder job is not configured
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /api/v1/risks/likelihood/suggest:
+    post:
+      tags:
+      - Risk AI Suggestions
+      summary: Suggest a Likelihood score
+      description: >-
+        Risk Assessment step's "Suggest Likelihood" button; used for the Gross score at creation and the Residual score at
+        reassessment. Grounded in live evidence (CISA KEV, EPSS and similar) fetched by web search at call time, so it can take
+        several seconds (the AI Gateway's upstream timeout is about 19s). Advisory and stateless. Send the suggestion back as
+        ai_likelihood_suggestion on the risk create or assessment request. Requires VIEW_RISKS, CREATE_RISK or MANAGE_RISK_HUB.
+        Answers 404 unless AI_LIKELIHOOD_ENABLED is "true".
+      operationId: suggestRiskLikelihood
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestLikelihoodRequest'
+      responses:
+        '200':
+          description: The suggestion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuggestLikelihoodResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The feature is switched off (its AI_*_ENABLED flag is not "true")
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/risks/action-plans/suggest:
+    post:
+      tags:
+      - Risk AI Suggestions
+      summary: Draft an action plan description
+      description: >-
+        The "Suggest action plan" button on the Add Risk wizard's Action Plan step and on the add-action-plan dialog. Drafts a
+        remediation description from the risk's title, description, category, compliance references and treatment strategy.
+        Advisory and stateless. Send the suggestion back as ai_action_plan_suggestion on the risk create or action plan create
+        request. Requires VIEW_RISKS, CREATE_RISK or MANAGE_RISK_HUB. Answers 404 unless AI_ACTION_PLAN_ENABLED is "true".
+      operationId: suggestRiskActionPlan
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SuggestActionPlanRequest'
+      responses:
+        '200':
+          description: The suggestion
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SuggestActionPlanResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: The feature is switched off (its AI_*_ENABLED flag is not "true")
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/risks/likelihood/recheck/run:
+    post:
+      tags:
+      - Risk AI Suggestions
+      summary: Manually trigger the quarterly Likelihood re-check sweep
+      description: >-
+        QA/ops convenience for the sweep that re-checks every APPROVED risk's Likelihood against live evidence. It only acts
+        in the last 14 days of each UTC quarter and skips risks already checked this quarter, so outside that window it does
+        nothing. A changed score is saved as an unresolved suggestion (surfaced as pending_likelihood_suggestion on the risk);
+        an unchanged one is recorded as checked. Does nothing unless AI_LIKELIHOOD_ENABLED is "true". Requires MANAGE_RISK_HUB.
+        The sweep runs detached; the response returns as soon as it has started.
+      operationId: runLikelihoodRecheckJob
+      responses:
+        '202':
+          description: Sweep started
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: A sweep is already running
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: The recheck job is not configured
           content:
             application/json:
               schema:
@@ -6735,6 +6881,12 @@ components:
       - treatment_strategy
       - email_subject
       properties:
+        ai_category_suggestion:
+          $ref: '#/components/schemas/AICategorySuggestion'
+        ai_likelihood_suggestion:
+          $ref: '#/components/schemas/AILikelihoodSuggestion'
+        ai_action_plan_suggestion:
+          $ref: '#/components/schemas/AIActionPlanSuggestion'
         year:
           type: integer
         quarter:
@@ -7009,6 +7161,10 @@ components:
       type: object
       description: Enriched DTO returned by GET /api/v1/risks/{id}.
       properties:
+        pending_likelihood_suggestion:
+          allOf:
+          - $ref: '#/components/schemas/RiskAISuggestion'
+          description: An unresolved LIKELIHOOD suggestion on record, e.g. raised by the quarterly re-check when live evidence moved; the UI shows it as a "may need reassessment" notice. Absent on list responses.
         id:
           type: integer
         risk_code:
@@ -7206,6 +7362,8 @@ components:
       - risk_description
       - email_subject
       properties:
+        ai_category_suggestion:
+          $ref: '#/components/schemas/AICategorySuggestion'
         risk_title:
           type: string
         risk_description:
@@ -7325,6 +7483,8 @@ components:
       - progress
       - reassessment_date
       properties:
+        ai_likelihood_suggestion:
+          $ref: '#/components/schemas/AILikelihoodSuggestion'
         likelihood:
           type: integer
           minimum: 1
@@ -7354,6 +7514,197 @@ components:
         action_owner_id:
           type: integer
           description: Optional. New owner of the risk's own action plan. Assigner only; 409 if the risk has no action plan.
+    # --- Risk Hub: AI suggestions ----------------------------------------------
+    SuggestCategoryRequest:
+      type: object
+      description: Stateless; nothing is persisted.
+      required:
+      - title
+      - description
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        compliance_reference_ids:
+          type: array
+          items:
+            type: integer
+    SuggestCategoryResponse:
+      type: object
+      description: 
+      properties:
+        category_id:
+          type: integer
+        category_name:
+          type: string
+        reason:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - HIGH
+          - MEDIUM
+          - LOW
+    AICategorySuggestion:
+      type: object
+      description: The suggestion shown to the user, echoed back on the save request. Validated but recorded as reported; the server decides ACCEPTED or OVERRIDDEN by comparing category_id with the category actually saved.
+      properties:
+        category_id:
+          type: integer
+        reason:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - HIGH
+          - MEDIUM
+          - LOW
+    SuggestLikelihoodRequest:
+      type: object
+      description: Stateless; nothing is persisted. Same inputs for the Gross suggestion and the Residual re-check.
+      required:
+      - title
+      - description
+      - impact_description
+      - category_id
+      - source_register_id
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        impact_description:
+          type: string
+        compliance_reference_ids:
+          type: array
+          items:
+            type: integer
+        category_id:
+          type: integer
+        source_register_id:
+          type: integer
+    SuggestLikelihoodResponse:
+      type: object
+      description: 
+      properties:
+        score:
+          type: integer
+        reason:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - HIGH
+          - MEDIUM
+          - LOW
+    AILikelihoodSuggestion:
+      type: object
+      description: The suggestion shown to the user, echoed back on the risk create (Gross) or assessment (Residual) request. Decided ACCEPTED or OVERRIDDEN by comparing score with the score actually saved.
+      properties:
+        score:
+          type: integer
+        reason:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - HIGH
+          - MEDIUM
+          - LOW
+    SuggestActionPlanRequest:
+      type: object
+      description: Stateless; nothing is persisted.
+      required:
+      - title
+      - description
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        category_id:
+          type: integer
+        compliance_reference_ids:
+          type: array
+          items:
+            type: integer
+        treatment_strategy:
+          type: string
+          description: Optional. Omit for a risk with no strategy yet.
+          enum:
+          - REMEDIATE
+          - ACCEPT
+          - TRANSFER
+          - AVOID
+    SuggestActionPlanResponse:
+      type: object
+      description: 
+      properties:
+        description:
+          type: string
+        reason:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - HIGH
+          - MEDIUM
+          - LOW
+    AIActionPlanSuggestion:
+      type: object
+      description: The suggestion shown to the user, echoed back on the save request. Free text cannot be compared, so the decision comes from the used flag.
+      properties:
+        description:
+          type: string
+        reason:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - HIGH
+          - MEDIUM
+          - LOW
+        used:
+          type: boolean
+          description: True if the user clicked "Use this suggestion".
+    RiskAISuggestion:
+      type: object
+      description: One recorded AI suggestion, e.g. the pending Likelihood one raised by the quarterly re-check.
+      properties:
+        id:
+          type: integer
+        risk_id:
+          type: integer
+        feature:
+          type: string
+          enum:
+          - CATEGORY
+          - LIKELIHOOD
+          - ACTION_PLAN
+        suggested_value:
+          type: string
+        suggested_reason:
+          type: string
+        confidence:
+          type: string
+          enum:
+          - HIGH
+          - MEDIUM
+          - LOW
+        status:
+          type: string
+          enum:
+          - SUGGESTED
+          - ACCEPTED
+          - OVERRIDDEN
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+          nullable: true
     # --- Risk Hub: action plans / escalations ----------------------------------
     ActionPlan:
       type: object
@@ -7386,6 +7737,8 @@ components:
     CreateActionPlanRequest:
       type: object
       properties:
+        ai_action_plan_suggestion:
+          $ref: '#/components/schemas/AIActionPlanSuggestion'
         description:
           type: string
         action_owner_id:
