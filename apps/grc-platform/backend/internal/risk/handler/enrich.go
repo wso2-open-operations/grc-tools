@@ -326,3 +326,36 @@ func applyName(people map[string]directory.Person, uuid string, dst *string) {
 		*dst = p.DisplayName
 	}
 }
+
+// enrichDetails fills the people on many risks from the identity directory in
+// one batch — enrichDetail's job, without a lookup per risk.
+func (d *Deps) enrichDetails(ctx context.Context, details []*model.RiskDetail) {
+	if d.Directory == nil || len(details) == 0 {
+		return
+	}
+	ownerIDs := map[int]bool{}
+	for _, x := range details {
+		if x.ActionPlan != nil && x.ActionPlan.ActionOwnerID != nil {
+			ownerIDs[*x.ActionPlan.ActionOwnerID] = true
+		}
+	}
+	ownerNames := d.userNamesByID(ctx, ownerIDs)
+	for _, x := range details {
+		if x.ActionPlan != nil && x.ActionPlan.ActionOwnerID != nil {
+			x.ActionOwnerName = ownerNames[*x.ActionPlan.ActionOwnerID]
+		}
+	}
+	uuids := make([]string, 0, len(details)*4)
+	for _, x := range details {
+		uuids = append(uuids, x.OwnerUUID, x.AssignerUUID, x.ManagementApproverUUID, x.ComplianceApproverUUID)
+	}
+	people := d.Directory.LookupAll(ctx, uuids)
+	if len(people) == 0 {
+		return
+	}
+	for _, x := range details {
+		applyName(people, x.OwnerUUID, &x.OwnerName)
+		applyName(people, x.AssignerUUID, &x.AssignerName)
+		applyName(people, x.ManagementApproverUUID, &x.ManagementApproverName)
+	}
+}

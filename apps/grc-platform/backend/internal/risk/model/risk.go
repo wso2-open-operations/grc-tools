@@ -314,6 +314,9 @@ type RiskDetail struct {
 	AssignerUUID           string `json:"-"`
 	ManagementApproverUUID string `json:"-"`
 	ComplianceApproverUUID string `json:"-"`
+	// ActionOwnerName is the action plan owner's display name, filled only for
+	// the CSV export (the plan itself carries just an id).
+	ActionOwnerName string `json:"-"`
 	// CreatedBy is who created the risk — MigrationMarker for a migrated one.
 	// Server-side only: the client reads AssigneesEditableUntil instead.
 	CreatedBy string `json:"-"`
