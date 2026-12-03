@@ -35,8 +35,10 @@ type RiskEscalationRepository interface {
 	// leave the risk stranded in ESCALATED with no escalation row.
 	// With req.Reescalate (the manual click only), OPEN escalations that already
 	// have a decision are resolved first, in the same transaction, so a risk
-	// that is still overdue after a review comment can be escalated again. An
-	// OPEN escalation with no decision still returns a conflict.
+	// that is still overdue after a review comment can be escalated again. The
+	// placeholder escalation the bulk import leaves (created_by =
+	// risk-sheet-migration) is resolved the same way. Any other OPEN escalation
+	// with no decision still returns a conflict.
 	Escalate(ctx context.Context, riskID int, req domain.CreateRiskEscalationRequest) (*domain.RiskEscalation, error)
 	GetRiskEscalationByID(ctx context.Context, riskID, escalationID int) (*domain.RiskEscalation, error)
 	UpdateRiskEscalation(ctx context.Context, riskID, escalationID int, req domain.UpdateRiskEscalationRequest) (*domain.RiskEscalation, error)
