@@ -539,19 +539,29 @@ func (s *evidenceService) DeleteFile(ctx context.Context, auditID, controlID, fi
 	if err != nil {
 		return err
 	}
-	inControl := false
+	// The uploader comes from the control's own round listing, not from f:
+	// GetFileByID is the entity's download-authorization read and never
+	// populates CreatedBy, so checking f.CreatedBy would reject every
+	// non-admin, uploader included.
+	var listed *model.AuditEvidenceFile
 	for _, r := range rounds {
-		if r.ID == f.EvidenceID {
-			inControl = true
-			break
+		if r.ID != f.EvidenceID {
+			continue
 		}
+		for _, rf := range r.Files {
+			if rf.ID == fileID {
+				listed = rf
+				break
+			}
+		}
+		break
 	}
 	// The route names the control, so a file from another control's round is
 	// not found here rather than deletable through this control's URL.
-	if !inControl {
+	if listed == nil {
 		return &apierror.Error{StatusCode: http.StatusNotFound, Body: "file not found"}
 	}
-	if !isAdmin && f.CreatedBy != actor {
+	if !isAdmin && (listed.CreatedBy == "" || listed.CreatedBy != actor) {
 		return &apierror.Error{StatusCode: http.StatusForbidden, Body: "forbidden"}
 	}
 	if f.EvidenceID != latestEvidenceRoundID(rounds) {

@@ -50,8 +50,17 @@ func (s *stubEvidenceRepo) DeleteEvidence(_ context.Context, id int) error {
 	s.deletedRounds = append(s.deletedRounds, id)
 	return nil
 }
+
+// GetFileByID mirrors the real entity read (GET /evidence-files/{id}), which
+// never populates CreatedBy — the uploader is only known from the round list.
 func (s *stubEvidenceRepo) GetFileByID(_ context.Context, id int) (*model.AuditEvidenceFile, error) {
-	return s.files[id], nil
+	f, ok := s.files[id]
+	if !ok {
+		return nil, nil
+	}
+	cp := *f
+	cp.CreatedBy = ""
+	return &cp, nil
 }
 func (s *stubEvidenceRepo) DeleteFile(_ context.Context, id int) error {
 	s.deletedFiles = append(s.deletedFiles, id)
@@ -65,7 +74,7 @@ func (s *stubEvidenceRepo) EvidenceAuditorID(context.Context, int) (*int, *int, 
 func round(id int, status string, fileIDs ...int) *model.AuditEvidence {
 	files := make([]*model.AuditEvidenceFile, 0, len(fileIDs))
 	for _, fid := range fileIDs {
-		files = append(files, &model.AuditEvidenceFile{ID: fid, FileName: "evidence.pdf"})
+		files = append(files, &model.AuditEvidenceFile{ID: fid, EvidenceID: id, FileName: "evidence.pdf", CreatedBy: "alice"})
 	}
 	return &model.AuditEvidence{ID: id, Status: status, Files: files}
 }
@@ -251,4 +260,29 @@ func TestDeleteRoundOnlyLatest(t *testing.T) {
 	if len(repo.deletedRounds) != 1 || repo.deletedRounds[0] != 3 {
 		t.Errorf("deleted %v, want [3]", repo.deletedRounds)
 	}
+}
+
+// Regression: the entity's single-file read omits CreatedBy, so the uploader
+// must be taken from the round listing. A non-admin deleting their own file
+// previously got a 403 because "" never equals the caller.
+func TestDeleteFileUploaderCanDeleteOwnFile(t *testing.T) {
+	repo := deleteStub()
+	svc := NewEvidenceService(repo, nil, nil, nil)
+
+	if err := svc.DeleteFile(context.Background(), 1, 2, 30, "alice", false); err != nil {
+		t.Fatalf("uploader DeleteFile: %v", err)
+	}
+	if len(repo.deletedFiles) != 1 || repo.deletedFiles[0] != 30 {
+		t.Errorf("deleted %v, want [30]", repo.deletedFiles)
+	}
+}
+
+// A file with no recorded uploader is admin-only, never open to everyone.
+func TestDeleteFileWithoutUploaderIsAdminOnly(t *testing.T) {
+	repo := deleteStub()
+	repo.rounds[0].Files[0].CreatedBy = ""
+	svc := NewEvidenceService(repo, nil, nil, nil)
+
+	wantAPIStatus(t, svc.DeleteFile(context.Background(), 1, 2, 30, "", false), http.StatusForbidden)
+	wantAPIStatus(t, svc.DeleteFile(context.Background(), 1, 2, 30, "alice", false), http.StatusForbidden)
 }
