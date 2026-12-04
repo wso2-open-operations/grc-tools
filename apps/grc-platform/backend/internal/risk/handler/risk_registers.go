@@ -187,6 +187,16 @@ func canOverrideAssigneeIn(ctx context.Context, registerID int) bool {
 	return auth.HasPrivilegeIn(ctx, privilege.ComplianceApproveRisk, registerID)
 }
 
+// canCompleteActionItemsIn reports whether the caller may complete any action
+// step or plan on a risk in registerID regardless of who its action owner is:
+// a compliance admin (canOverrideAssigneeIn) or a Risk Assigner, who holds
+// RISK_MANAGE_ACTION_PLANS in the register. The action owner remains a named
+// person, and may still complete their own plans.
+func canCompleteActionItemsIn(ctx context.Context, registerID int) bool {
+	return canOverrideAssigneeIn(ctx, registerID) ||
+		auth.HasPrivilegeIn(ctx, privilege.ManageActionPlans, registerID)
+}
+
 // sourceRegisterOf returns the risk's source register — the scope every
 // authority check on that risk is relative to. Handlers that hold only a risk
 // id use it to ask a scoped question instead of an unscoped one.
@@ -949,7 +959,15 @@ func (d *Deps) handleCompleteRisk(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !d.requireRiskAssigner(w, r, id, privilege.CompleteRisk) {
+	// Register-wide, not per-assigner: any Risk Assigner holding RISK_COMPLETE in
+	// the risk's source register may submit it for completion approval. The
+	// approval chain (owner, then compliance closure) is unchanged.
+	registerID, err := d.sourceRegisterOf(r.Context(), id)
+	if err != nil {
+		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
+		return
+	}
+	if !auth.RequirePrivilegeIn(r.Context(), w, privilege.CompleteRisk, registerID) {
 		return
 	}
 	if err := d.Risk.Complete(r.Context(), id, by); err != nil {

@@ -99,6 +99,10 @@ type fakeRiskSvc struct {
 	assigneesCalls int
 	lastAssignees  model.UpdateAssigneesRequest
 	assigneesErr   error
+
+	// Complete records calls so a test can tell "reached the service" from
+	// "stopped at the handler's gate".
+	completeCalls int
 }
 
 func (f *fakeRiskSvc) List(_ context.Context, filter model.ListRisksFilter) (*model.RiskListPage, error) {
@@ -133,7 +137,10 @@ func (f *fakeRiskSvc) Approve(context.Context, int, string) error { return nil }
 func (f *fakeRiskSvc) Reject(context.Context, int, model.RejectRiskRequest, string, string) error {
 	return nil
 }
-func (f *fakeRiskSvc) Complete(context.Context, int, string) error { return nil }
+func (f *fakeRiskSvc) Complete(context.Context, int, string) error {
+	f.completeCalls++
+	return nil
+}
 func (f *fakeRiskSvc) Resubmit(context.Context, int, string) error { return nil }
 func (f *fakeRiskSvc) Close(context.Context, int, string) error    { return nil }
 func (f *fakeRiskSvc) Cancel(context.Context, int, string) error   { return nil }
@@ -142,6 +149,11 @@ func (f *fakeRiskSvc) Cancel(context.Context, int, string) error   { return nil 
 // carry behaviour; the rest are unused by the read paths under test.
 type fakeActionPlanSvc struct {
 	plans []*model.ActionPlan
+
+	// UpdateStep / Complete record what the handler passed for canOverride — the
+	// flag that decides whether the action-owner identity check is skipped.
+	stepCalls, completeCalls int
+	lastCanOverride          bool
 }
 
 func (f *fakeActionPlanSvc) List(_ context.Context, riskID int) ([]*model.ActionPlan, error) {
@@ -167,11 +179,15 @@ func (f *fakeActionPlanSvc) Create(context.Context, int, model.CreateActionPlanR
 func (f *fakeActionPlanSvc) ListSteps(context.Context, int) ([]*model.ActionPlanStep, error) {
 	return []*model.ActionPlanStep{}, nil
 }
-func (f *fakeActionPlanSvc) UpdateStep(context.Context, int, int, int, model.UpdateActionPlanStepRequest, string, bool) error {
+func (f *fakeActionPlanSvc) UpdateStep(_ context.Context, _, _, _ int, _ model.UpdateActionPlanStepRequest, _ string, canOverride bool) error {
+	f.stepCalls++
+	f.lastCanOverride = canOverride
 	return nil
 }
-func (f *fakeActionPlanSvc) Complete(context.Context, int, int, string, bool) (*model.ActionPlan, error) {
-	return nil, nil
+func (f *fakeActionPlanSvc) Complete(_ context.Context, _, planID int, _ string, canOverride bool) (*model.ActionPlan, error) {
+	f.completeCalls++
+	f.lastCanOverride = canOverride
+	return &model.ActionPlan{ID: planID}, nil
 }
 
 // TestHandleListRisks_ActionOwnerNoGrants is the bug in one test: a caller with

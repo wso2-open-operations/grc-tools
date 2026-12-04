@@ -3975,7 +3975,7 @@ paths:
       tags:
       - Risk Workflow
       summary: Mark remediation complete
-      description: APPROVED → PENDING_OWNER_COMPLETION_APPROVAL.
+      description: APPROVED → PENDING_OWNER_COMPLETION_APPROVAL. Requires RISK_COMPLETE in the risk's source register (held by the Risk Assigner role); any Risk Assigner in that register may call it, not only the risk's named assigner. The owner and compliance approvals that follow are unchanged.
       operationId: completeRisk
       parameters:
       - $ref: '#/components/parameters/RiskId'
@@ -4306,7 +4306,7 @@ paths:
       tags:
       - Risk Action Steps
       summary: Update an action plan step
-      description: How an Action Owner marks a step complete — applies uniformly to STANDARD and MANAGEMENT plans. Requires the caller to be the plan's action_owner_id.
+      description: How a step is marked complete — applies uniformly to STANDARD and MANAGEMENT plans. Allowed for the plan's action_owner_id, and for any caller holding RISK_MANAGE_ACTION_PLANS in the risk's source register (the Risk Assigner role) or the compliance-admin override, whoever the action owner is.
       operationId: updateRiskActionPlanStep
       parameters:
       - $ref: '#/components/parameters/RiskId'
@@ -4338,7 +4338,7 @@ paths:
       tags:
       - Risk Action Plans
       summary: Complete an action plan
-      description: Requires every step to already be COMPLETED (enforced entity-side). Notifies the risk's assigner that the risk is ready to be reassessed and resubmitted.
+      description: Requires every step to already be COMPLETED (enforced entity-side). Allowed for the plan's action_owner_id, and for any caller holding RISK_MANAGE_ACTION_PLANS in the risk's source register (the Risk Assigner role) or the compliance-admin override. Notifies the risk's assigner that the risk is ready to be reassessed and resubmitted.
       operationId: completeRiskActionPlan
       parameters:
       - $ref: '#/components/parameters/RiskId'
@@ -4679,7 +4679,7 @@ paths:
       tags:
       - Risk Evidence
       summary: Upload a risk evidence file
-      description: 'Multipart form upload (fields: file, evidenceType, actionPlanId (optional, required for FINAL_APPROVAL_ATTACHMENT), note (optional)). Bytes travel browser -> backend -> Compliance Entity -> Azure; no SAS is ever handed to the client. evidenceType ACTION_PLAN_ATTACHMENT requires being the risk''s assigner (or compliance-admin override); FINAL_APPROVAL_ATTACHMENT requires being the action plan''s action owner (or compliance-admin override).'
+      description: 'Multipart form upload (fields: file, evidenceType, actionPlanId (optional, required for FINAL_APPROVAL_ATTACHMENT), note (optional)). Bytes travel browser -> backend -> Compliance Entity -> Azure; no SAS is ever handed to the client. evidenceType ACTION_PLAN_ATTACHMENT requires being the risk''s assigner (or compliance-admin override); FINAL_APPROVAL_ATTACHMENT requires being the action plan''s action owner, or holding RISK_MANAGE_ACTION_PLANS in the risk''s source register (the Risk Assigner role), or the compliance-admin override.'
       operationId: uploadRiskEvidence
       parameters:
       - $ref: '#/components/parameters/RiskId'
