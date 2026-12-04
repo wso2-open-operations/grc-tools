@@ -1185,29 +1185,25 @@ func (r *riskRepo) detailAssessments(ctx context.Context, id int) ([]domain.Risk
 // risks by open escalation, not by date (see ListRisksFilter.OpenEscalationOnly),
 // so without this a risk whose due date was moved out would keep showing there
 // as "Due in 30d". It reads the stored date, so it must run after the date has
-// been written, in the same transaction. A risk still ESCALATED is returned to
-// APPROVED, as the escalation-comment path does, so it is never left ESCALATED
-// with no open escalation. A risk the edit sent elsewhere (e.g. to
-// PENDING_AMENDMENT) is left in that status.
+// been written, in the same transaction.
+//
+// A risk that is ESCALATED is deliberately left alone: its escalation is only
+// meant to end through the escalation flow (a completed MANAGEMENT plan, or
+// the escalation-comment path). A date change on an ESCALATED risk does not go
+// through PENDING_AMENDMENT, so resolving here would let the assigner clear an
+// escalation by moving the date, with no compliance review. A risk the edit
+// sent elsewhere (e.g. to PENDING_AMENDMENT) is not ESCALATED any more, so its
+// stale escalation is still resolved.
 func resolveEscalationsIfNotOverdue(ctx context.Context, tx *sql.Tx, riskID int, updatedBy string) error {
-	res, err := tx.ExecContext(ctx, `
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE risk_escalation e
 		JOIN risk r ON r.id = e.risk_id
 		SET e.status = 'RESOLVED', e.updated_by = ?
 		WHERE e.risk_id = ? AND e.status = 'OPEN'
+		  AND r.workflow_status <> 'ESCALATED'
 		  AND r.implementation_date IS NOT NULL AND r.implementation_date >= CURDATE()`,
-		updatedBy, riskID)
-	if err != nil {
-		return fmt.Errorf("risk: resolve escalations on date change: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return nil
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE risk SET workflow_status = 'APPROVED', updated_by = ?, updated_at = NOW()
-		WHERE id = ? AND workflow_status = 'ESCALATED'`,
 		updatedBy, riskID); err != nil {
-		return fmt.Errorf("risk: revert ESCALATED on date change: %w", err)
+		return fmt.Errorf("risk: resolve escalations on date change: %w", err)
 	}
 	return nil
 }

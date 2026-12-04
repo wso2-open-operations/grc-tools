@@ -268,8 +268,10 @@ func TestCreateRiskAssessment_RollsBackWhenRiskHasNoStandardPlan(t *testing.T) {
 }
 
 // TestCreateRiskAssessment_ResolvesEscalationWhenDateMovedOut: moving the
-// implementation date out of the past resolves the open escalation and returns
-// an ESCALATED risk to APPROVED, so it leaves the Overdue Risks tab.
+// implementation date out of the past resolves the open escalation so the risk
+// leaves the Overdue Risks tab. The query excludes ESCALATED risks, whose
+// escalation may only end through the escalation flow, and no status flip is
+// issued: the risk's workflow_status is never touched here.
 func TestCreateRiskAssessment_ResolvesEscalationWhenDateMovedOut(t *testing.T) {
 	repo, mock := newRiskAssessmentRepoMock(t)
 	date := "2099-01-01"
@@ -283,10 +285,8 @@ func TestCreateRiskAssessment_ResolvesEscalationWhenDateMovedOut(t *testing.T) {
 		WithArgs("2099-01-01", "u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(re("UPDATE risk_escalation e JOIN risk r ON r.id = e.risk_id SET e.status = 'RESOLVED', e.updated_by = ? "+
 		"WHERE e.risk_id = ? AND e.status = 'OPEN' "+
+		"AND r.workflow_status <> 'ESCALATED' "+
 		"AND r.implementation_date IS NOT NULL AND r.implementation_date >= CURDATE()")).
-		WithArgs("u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec(re("UPDATE risk SET workflow_status = 'APPROVED', updated_by = ?, updated_at = NOW() "+
-		"WHERE id = ? AND workflow_status = 'ESCALATED'")).
 		WithArgs("u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	expectAssessmentReadBack(mock)
