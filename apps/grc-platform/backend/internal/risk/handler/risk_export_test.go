@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/risk/model"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/grant"
@@ -61,7 +62,9 @@ func makeItems(n int) []*model.RiskListItem {
 func parseExport(t *testing.T, rec *httptest.ResponseRecorder) [][]string {
 	t.Helper()
 	body := strings.TrimPrefix(rec.Body.String(), "\xEF\xBB\xBF")
-	rows, err := csv.NewReader(strings.NewReader(body)).ReadAll()
+	cr := csv.NewReader(strings.NewReader(body))
+	cr.FieldsPerRecord = -1 // template blocks have different widths
+	rows, err := cr.ReadAll()
 	if err != nil {
 		t.Fatalf("response is not valid CSV: %v", err)
 	}
@@ -249,25 +252,98 @@ func TestHandleExportRisks_TooManyRows(t *testing.T) {
 	}
 }
 
-// TestRiskExportRecord covers the columns, including treatment strategy, and
-// the quoting/escaping of awkward values.
-func TestRiskExportRecord(t *testing.T) {
-	ts, due := "ACCEPT", "2026-11-05T00:00:00Z"
-	got := riskExportRecord(&model.RiskListItem{
-		RiskCode: "R-1", RiskTitle: `=HYPERLINK("x")`, SourceRegisterName: "Asgardeo",
-		RiskLevel: "HIGH", WorkflowStatus: "APPROVED", RiskType: "NEW",
-		TreatmentStrategy: &ts, OwnerName: "A", AssignerName: "B",
-		ImplementationDate: &due, CreatedAt: "2026-10-01T08:30:00.123456Z",
-		PlatformNames: []string{"p1", "p2"}, Environments: []string{"PRODUCTION"},
-	})
-	want := []string{"R-1", `'=HYPERLINK("x")`, "Asgardeo", "HIGH", "APPROVED", "NEW", "ACCEPT", "A", "B",
-		"2026-11-05", "2026-10-01", "", "p1; p2", "PRODUCTION", "", ""}
-	if len(got) != len(riskExportHeader) {
-		t.Fatalf("record has %d cells, header has %d", len(got), len(riskExportHeader))
+func sampleDetail() *model.RiskDetail {
+	return &model.RiskDetail{
+		RiskCode: "R-1", RiskTitle: `=HYPERLINK("x")`, RiskDescription: "desc",
+		SourceRegisterName: "Asgardeo", WorkflowStatus: "APPROVED", ActionOwnerName: "Aaron",
+		OwnerName: "Owen", AssignmentTeamName: "Team A", ManagementApproverName: "Mia",
+		RiskIdentifiedDate: strp("2026-10-01T00:00:00Z"), ImplementationDate: strp("2026-11-05T00:00:00Z"),
+		TreatmentStrategy: strp("REMEDIATE"), ImpactDescription: strp("bad"),
+		GitIssueURL: strp("http://g/1"), EmailSubject: strp("subj"),
+		GrossScore:           &model.RiskScore{Likelihood: 3, Impact: 3, RiskRating: 9, RiskLevel: "HIGH"},
+		EffectiveScore:       &model.RiskScore{Likelihood: 1, Impact: 2, RiskRating: 2, RiskLevel: "LOW"},
+		RiskCategories:       []model.RiskCategory{{Name: "Cat1"}, {Name: "Cat2"}},
+		ComplianceReferences: []model.ComplianceReference{{Name: "ISO"}},
+		ActionPlan: &model.ActionPlanDetail{Steps: []model.ActionPlanStep{
+			{Description: strp("one")}, {Description: strp("two")}}},
+		Customer: &model.LookupRef{Name: "Acme"}, DeploymentType: &model.LookupRef{Name: "Private"},
+		Products: []model.LookupRef{{Name: "IS"}, {Name: "APIM"}}, Environments: []string{"PRODUCTION"},
+	}
+}
+
+func TestStandardExportRecord(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	got := standardExportRecord(sampleDetail(), now)
+	want := []string{"R-1", `'=HYPERLINK("x") - desc`, "Cat1; Cat2", "Asgardeo", "ISO", "2026-10-01", "Owen",
+		"bad", "3", "3", "9", "REMEDIATE", "1. one\n2. two", "1", "2", "2", "LOW", "Aaron", "",
+		"2026-11-05", "", "APPROVED", "Mia", "http://g/1 | subj", "", "63", "Yes"}
+	if len(got) != len(standardExportHeader) || len(want) != len(standardExportHeader) {
+		t.Fatalf("got %d cells, want %d, header %d", len(got), len(want), len(standardExportHeader))
 	}
 	for i := range want {
 		if got[i] != want[i] {
-			t.Errorf("cell %d (%s) = %q, want %q", i, riskExportHeader[i], got[i], want[i])
+			t.Errorf("cell %d (%s) = %q, want %q", i, standardExportHeader[i], got[i], want[i])
 		}
+	}
+}
+
+func TestManagedExportRecord(t *testing.T) {
+	now := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	got := managedExportRecord(sampleDetail(), now)
+	if len(got) != len(managedExportHeader) {
+		t.Fatalf("got %d cells, header %d", len(got), len(managedExportHeader))
+	}
+	byName := map[string]string{}
+	for i, h := range managedExportHeader {
+		byName[h] = got[i]
+	}
+	for h, want := range map[string]string{
+		"Customer name": "Acme", "Product": "IS; APIM", "Deployment Type": "Private",
+		"Environment": "PRODUCTION", "Impact": "3", "Probability": "3", "Risk Value": "9",
+		"Revised Impact": "2", "Revised Probability": "1", "Residual Risk Value": "2",
+		"Approved by (Name/Section)": "Mia", "Status": "APPROVED",
+	} {
+		if byName[h] != want {
+			t.Errorf("%s = %q, want %q", h, byName[h], want)
+		}
+	}
+}
+
+// A risk with no reassessment shows its gross score as its residual; a closed
+// risk is never overdue and has no age.
+func TestExportRecord_NoReassessmentAndClosed(t *testing.T) {
+	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
+	d := sampleDetail()
+	d.EffectiveScore = nil
+	d.WorkflowStatus = "CLOSED"
+	got := standardExportRecord(d, now)
+	if got[13] != "3" || got[14] != "3" || got[15] != "9" {
+		t.Errorf("residual = %v, want gross 3/3/9", got[13:16])
+	}
+	if got[25] != "" || got[26] != "No" {
+		t.Errorf("age/overdue = %q/%q, want blank/No", got[25], got[26])
+	}
+}
+
+// Risks of different templates are written as separate blocks, each under its
+// own header.
+func TestHandleExportRisks_BlockPerTemplate(t *testing.T) {
+	items := []*model.RiskListItem{
+		{ID: 1, RiskCode: "M-1", RegisterTemplate: "MANAGED_SERVICES"},
+		{ID: 2, RiskCode: "S-1", RegisterTemplate: "STANDARD"},
+	}
+	risk := &pagedRiskSvc{items: items}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/risks/export", nil).
+		WithContext(contextForGrants(t, complianceGlobal, nil))
+	rec := httptest.NewRecorder()
+	exportDeps(risk).handleExportRisks(rec, req)
+
+	rows := parseExport(t, rec)
+	// header, S-1, (blank line, skipped by the reader), header, M-1
+	if len(rows) != 4 {
+		t.Fatalf("rows = %d, want 4: %v", len(rows), rows)
+	}
+	if rows[0][1] != "Risk Description/Title" || rows[1][0] != "S-1" || rows[2][1] != "Risk Title" || rows[3][0] != "M-1" {
+		t.Errorf("unexpected layout: %v", rows)
 	}
 }
