@@ -52,15 +52,30 @@ type Repository interface {
 	// uncached reasoning as CreateGrant, in the opposite direction: a revoked
 	// grant must stop working on the holder's very next request.
 	RevokeGrant(ctx context.Context, userID, grantID int, revokedBy string) error
+	// GetManagedAuditors returns the external auditors userID administers
+	// (External Auditor Admin). Empty, never nil, when there are none — or when
+	// userID does not hold an active admin grant, which the entity enforces.
+	GetManagedAuditors(ctx context.Context, userID int) ([]ManagedAuditor, error)
+	// SetManagedAuditors replaces userID's whole managed-auditor set in one
+	// entity transaction. The entity validates every member (EXTERNAL, active,
+	// holds the external-auditor role, not the admin themself, no nesting) and
+	// rejects the whole call with a validation error otherwise.
+	SetManagedAuditors(ctx context.Context, userID int, auditorIDs []int, updatedBy string) ([]ManagedAuditor, error)
 }
 
 // CreateGrantRequest is the payload for granting a role in a scope.
 // ScopeID must be omitted (0) when ScopeType is GLOBAL.
+//
+// ManagedAuditorIDs is only meaningful when the role is External Auditor Admin;
+// the entity rejects it for any other role. Nil or empty is omitted from the
+// payload, so a plain grant is byte-for-byte what it was before this field.
 type CreateGrantRequest struct {
 	RoleID    int
 	ScopeType string
 	ScopeID   int
 	CreatedBy string
+	// ManagedAuditorIDs are the external auditors the new admin will manage.
+	ManagedAuditorIDs []int
 }
 
 // Candidate is one user eligible for a role-gated picker field. Carries only
@@ -75,6 +90,14 @@ type Candidate struct {
 	UUID string `json:"uuid"`
 }
 
+// ManagedAuditor is one external auditor administered by an External Auditor
+// Admin — id for control.auditor_id comparisons, uuid for the frontend's
+// auditorUuid comparisons.
+type ManagedAuditor struct {
+	ID   int    `json:"id"`
+	UUID string `json:"uuid"`
+}
+
 // Caller is what one per-request grant load yields.
 type Caller struct {
 	// UserID is the internal user.id. Zero when no user row exists yet.
@@ -84,6 +107,10 @@ type Caller struct {
 	// with. Empty when the caller has no user row.
 	UserType string
 	Grants   []Grant
+	// ManagedAuditors are the auditors this caller administers. Empty for
+	// everyone except an active External Auditor Admin; the entity only
+	// populates it while that grant is active, so revocation is immediate.
+	ManagedAuditors []ManagedAuditor
 }
 
 type entityRepository struct{ c *entityclient.Client }
@@ -95,6 +122,9 @@ type grantsResponse struct {
 	UserID   int     `json:"userId"`
 	UserType string  `json:"userType"`
 	Grants   []Grant `json:"grants"`
+	// ManagedAuditors is absent from an entity that predates the feature —
+	// decoding then leaves it nil, i.e. no managed auditors.
+	ManagedAuditors []ManagedAuditor `json:"managedAuditors"`
 }
 
 // ForUUID fetches grants from the entity, keyed on the caller's Asgardeo id.
@@ -129,7 +159,7 @@ func (r *entityRepository) ForUUID(ctx context.Context, uuid string) (Caller, er
 		// identifier in application logs.
 		return Caller{}, fmt.Errorf("load grants: %w", err)
 	}
-	return Caller{UserID: resp.UserID, UserType: resp.UserType, Grants: resp.Grants}, nil
+	return Caller{UserID: resp.UserID, UserType: resp.UserType, Grants: resp.Grants, ManagedAuditors: resp.ManagedAuditors}, nil
 }
 
 // Candidates fetches candidates from the entity.
@@ -160,6 +190,9 @@ func (r *entityRepository) CreateGrant(ctx context.Context, userID int, req Crea
 		"scopeId":   req.ScopeID,
 		"createdBy": req.CreatedBy,
 	}
+	if len(req.ManagedAuditorIDs) > 0 {
+		body["managedAuditorIds"] = req.ManagedAuditorIDs
+	}
 	var g Grant
 	if err := r.c.Post(ctx, fmt.Sprintf("/grants/user/%d", userID), body, &g); err != nil {
 		return Grant{}, fmt.Errorf("create grant: %w", err)
@@ -177,6 +210,40 @@ func (r *entityRepository) RevokeGrant(ctx context.Context, userID, grantID int,
 		return fmt.Errorf("revoke grant: %w", err)
 	}
 	return nil
+}
+
+// managedAuditorsResponse is the entity's {"auditors":[...]} envelope.
+type managedAuditorsResponse struct {
+	Auditors []ManagedAuditor `json:"auditors"`
+}
+
+// GetManagedAuditors fetches the set via GET /grants/user/{id}/managed-auditors.
+// Deliberately uncached, same reasoning as ForUUID.
+func (r *entityRepository) GetManagedAuditors(ctx context.Context, userID int) ([]ManagedAuditor, error) {
+	var resp managedAuditorsResponse
+	if err := r.c.Get(ctx, fmt.Sprintf("/grants/user/%d/managed-auditors", userID), &resp); err != nil {
+		return nil, fmt.Errorf("load managed auditors: %w", err)
+	}
+	if resp.Auditors == nil {
+		resp.Auditors = []ManagedAuditor{}
+	}
+	return resp.Auditors, nil
+}
+
+// SetManagedAuditors replaces the set via PUT /grants/user/{id}/managed-auditors.
+func (r *entityRepository) SetManagedAuditors(ctx context.Context, userID int, auditorIDs []int, updatedBy string) ([]ManagedAuditor, error) {
+	if auditorIDs == nil {
+		auditorIDs = []int{}
+	}
+	body := map[string]any{"auditorIds": auditorIDs, "updatedBy": updatedBy}
+	var resp managedAuditorsResponse
+	if err := r.c.Put(ctx, fmt.Sprintf("/grants/user/%d/managed-auditors", userID), body, &resp); err != nil {
+		return nil, fmt.Errorf("set managed auditors: %w", err)
+	}
+	if resp.Auditors == nil {
+		resp.Auditors = []ManagedAuditor{}
+	}
+	return resp.Auditors, nil
 }
 
 // isNotFound reports whether err is the entity's 404, mirroring
