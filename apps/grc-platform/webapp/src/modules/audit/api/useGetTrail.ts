@@ -40,6 +40,9 @@ export interface TrailEntry {
   createdBy: string;
   createdByName: string;
   createdAt: string;
+  // Set when an External Auditor Admin performed an auditor-gated action for
+  // one of their managed auditors; absent otherwise.
+  onBehalfOf?: { userId: number; name: string } | null;
   // Free-form JSON recorded with the event (e.g. { from, to, via, comment,
   // controlNumber }). Passed through verbatim by the backend; may be absent.
   details?: TrailDetails | null;
