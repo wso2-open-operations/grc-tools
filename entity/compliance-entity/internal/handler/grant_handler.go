@@ -120,6 +120,45 @@ func (h *GrantHandler) RevokeGrant(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ManagedAuditorsByUserID handles GET /grants/user/{id}/managed-auditors.
+func (h *GrantHandler) ManagedAuditorsByUserID(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, r, &apierror.ValidationError{Msg: "id must be a positive integer"})
+		return
+	}
+	resp, err := h.svc.GetManagedAuditors(r.Context(), id)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// SetManagedAuditors handles PUT /grants/user/{id}/managed-auditors — replaces
+// an External Auditor Admin's whole managed set in one transaction.
+func (h *GrantHandler) SetManagedAuditors(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		writeServiceError(w, r, &apierror.ValidationError{Msg: "id must be a positive integer"})
+		return
+	}
+	var req domain.SetManagedAuditorsRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.SetManagedAuditors(r.Context(), id, req)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
 // Candidates handles GET /grants/candidates?privilege=X&teamId=1&teamId=2 —
 // every active user holding privilege X, GLOBAL or scoped to one of the given
 // risk teams. Powers the Risk Hub's Risk Owner / Management Approver pickers.
