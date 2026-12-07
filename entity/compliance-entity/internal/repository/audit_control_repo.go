@@ -67,8 +67,11 @@ type ControlRepository interface {
 // may still submit (population or evidence). EVIDENCE_INTERNAL_REVIEW is
 // included so the owner can still use addEvidenceFiles ("Add Files") while
 // the round awaits the reviewer's decision — mirrored on the population side
-// by teamEditablePopulationStatuses' SUBMITTED entry.
-const evidenceActionableStatuses = `'POPULATION_PENDING','POPULATION_NEED_CLARIFICATION',
+// by teamEditablePopulationStatuses' SUBMITTED entry. POPULATION_INTERNAL_REVIEW
+// must be listed too: the population "Add Files" flow (upload-link → upload →
+// submit) runs the same owner check, and without it the owner gets a 403 on
+// upload-link as soon as their first population submission lands in review.
+const evidenceActionableStatuses = `'POPULATION_PENDING','POPULATION_INTERNAL_REVIEW','POPULATION_NEED_CLARIFICATION',
 		'EVIDENCE_PENDING','EVIDENCE_NEED_CLARIFICATION','SUBMITTED_SAMPLE','EVIDENCE_INTERNAL_REVIEW'`
 
 type controlRepo struct {

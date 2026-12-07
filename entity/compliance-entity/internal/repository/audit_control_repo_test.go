@@ -548,3 +548,27 @@ func TestChangeRequirementType_OEToDesign_Success(t *testing.T) {
 		t.Fatalf("unmet expectations: %v", err)
 	}
 }
+
+// The population "Add Files" flow (upload-link → upload → submit) runs the same
+// owner check as the first submission, but only after the control has already
+// moved to POPULATION_INTERNAL_REVIEW. If that status is missing from the
+// actionable set, the owner gets a 403 on upload-link even though the UI offers
+// the upload box.
+func TestGetEvidenceAssignment_IncludesPopulationInternalReview(t *testing.T) {
+	r, mock := newControlRepoMock(t)
+
+	mock.ExpectQuery(re("'POPULATION_INTERNAL_REVIEW'")).
+		WithArgs(41, 54).
+		WillReturnRows(sqlmock.NewRows([]string{"audit_id"}).AddRow(15))
+
+	auditID, err := r.GetEvidenceAssignment(context.Background(), 41, 54)
+	if err != nil {
+		t.Fatalf("GetEvidenceAssignment: %v", err)
+	}
+	if auditID != 15 {
+		t.Fatalf("auditID = %d, want 15", auditID)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
+	}
+}
