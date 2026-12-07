@@ -3542,7 +3542,7 @@ paths:
       tags:
       - Risks
       summary: Export risks as CSV
-      description: Same filters as listRisks, but returns every matching risk as a CSV file rather than one page. limit and offset are ignored. Restricted to the Compliance Admin and Compliance Team (RISK_VIEW_ALL_RISKS); every other caller gets a 403. The rows are then limited to what the caller may see in the list, so a Compliance Team member scoped to certain registers exports only those. Responds 422 when more than 50,000 risks match; narrow the filters.
+      description: Same filters as listRisks, but returns every matching risk as a CSV file rather than one page. limit and offset are ignored. Restricted to the Compliance Admin, Compliance Team (RISK_VIEW_ALL_RISKS) and Risk Assigners (RISK_CREATE); every other caller gets a 403. The rows are then limited to what the caller may see in the list, so a Compliance Team member or Risk Assigner scoped to certain registers exports only those. Responds 422 when more than 50,000 risks match; narrow the filters.
       operationId: exportRisks
       parameters:
       - name: statuses

@@ -178,13 +178,13 @@ func TestHandleExportRisks_TeamScoped(t *testing.T) {
 	}
 }
 
-// TestHandleExportRisks_OnlyComplianceMayExport: every other caller is refused
-// before anything is queried or written — including callers the list serves,
-// such as an Action Owner holding no grants at all.
-func TestHandleExportRisks_OnlyComplianceMayExport(t *testing.T) {
+// TestHandleExportRisks_OnlyComplianceAndAssignersMayExport: every other caller
+// is refused before anything is queried or written — including callers the list
+// serves, such as an Action Owner holding no grants at all. Compliance
+// (RISK_VIEW_ALL_RISKS) and Risk Assigners (RISK_CREATE) are allowed.
+func TestHandleExportRisks_OnlyComplianceAndAssignersMayExport(t *testing.T) {
 	for name, ctx := range map[string]context.Context{
 		"risk owner":       contextForRealGrants(t, ownerGrantOn(asgardeo)),
-		"risk assigner":    contextForGrants(t, map[string]bool{privilege.ViewRisks: true, privilege.CreateRisk: true, privilege.UpdateRisk: true}, nil),
 		"management":       contextForGrants(t, map[string]bool{privilege.ManagementApproveRisk: true}, nil),
 		"action owner":     contextForGrants(t, nil, nil), // no grants at all
 		"audit-only":       contextForRealGrants(t, auditGrantOn(3)),
@@ -207,6 +207,21 @@ func TestHandleExportRisks_OnlyComplianceMayExport(t *testing.T) {
 				t.Errorf("service queried %d times for a refused caller", len(risk.calls))
 			}
 		})
+	}
+}
+
+// TestHandleExportRisks_AssignerMayExport: a Risk Assigner passes the gate and
+// is served through the same scoping as the list.
+func TestHandleExportRisks_AssignerMayExport(t *testing.T) {
+	ctx := contextForGrants(t, map[string]bool{privilege.ViewRisks: true, privilege.CreateRisk: true, privilege.UpdateRisk: true}, nil)
+	risk := &pagedRiskSvc{items: makeItems(3)}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/risks/export", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	exportDeps(risk).handleExportRisks(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 }
 
