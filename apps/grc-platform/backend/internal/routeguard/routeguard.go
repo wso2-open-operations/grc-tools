@@ -235,6 +235,8 @@ var externalVisible = map[string]bool{
 	"PATCH /api/v1/admin/users/{id}/status":            false,
 	"POST /api/v1/admin/users/{id}/grants":             false,
 	"DELETE /api/v1/admin/users/{id}/grants/{grantId}": false,
+	"GET /api/v1/admin/users/{id}/managed-auditors":    false,
+	"PUT /api/v1/admin/users/{id}/managed-auditors":    false,
 	"GET /api/v1/admin/roles":                          false,
 	"GET /api/v1/admin/activity-log":                   false,
 	"POST /api/v1/admin/directory-sync/run":            false,

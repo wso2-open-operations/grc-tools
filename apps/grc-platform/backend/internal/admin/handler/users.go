@@ -268,6 +268,9 @@ type createGrantRequest struct {
 	RoleID    int    `json:"roleId"`
 	ScopeType string `json:"scopeType"`
 	ScopeID   int    `json:"scopeId"`
+	// ManagedAuditorIDs is only valid when RoleID is External Auditor Admin;
+	// the entity validates the members and rejects it for any other role.
+	ManagedAuditorIDs []int `json:"managedAuditorIds"`
 }
 
 // grantScopeLabel renders a grant's scope for the activity log — a resolved
@@ -326,6 +329,7 @@ func (d *Deps) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 	createdBy := actor(r)
 	g, err := d.Grants.CreateGrant(r.Context(), userID, grant.CreateGrantRequest{
 		RoleID: req.RoleID, ScopeType: req.ScopeType, ScopeID: req.ScopeID, CreatedBy: createdBy,
+		ManagedAuditorIDs: req.ManagedAuditorIDs,
 	})
 	if err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
@@ -336,8 +340,89 @@ func (d *Deps) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 	if label := resolveUserLabel(r.Context(), d, userID); label != "" {
 		grantDetails["user"] = label
 	}
+	if len(req.ManagedAuditorIDs) > 0 {
+		grantDetails["managedAuditorIds"] = req.ManagedAuditorIDs
+	}
 	d.ActivityLog.Log(r.Context(), createdBy, adminactivity.ActionGranted, adminactivity.EntityGrant, userID, grantDetails)
 	response.WriteJSONValue(w, http.StatusCreated, g)
+}
+
+// managedAuditorsBody is the {"auditors":[...]} envelope both managed-auditor
+// routes return.
+type managedAuditorsBody struct {
+	Auditors []grant.ManagedAuditor `json:"auditors"`
+}
+
+// handleGetManagedAuditors serves GET /api/v1/admin/users/{id}/managed-auditors
+// — the external auditors an External Auditor Admin administers.
+func (d *Deps) handleGetManagedAuditors(w http.ResponseWriter, r *http.Request) {
+	if !auth.RequirePrivilege(r.Context(), w, privilege.ManageUsers) {
+		return
+	}
+	if d.Grants == nil {
+		response.WriteError(w, http.StatusInternalServerError, response.ErrMsgInternal)
+		return
+	}
+	userID, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || userID <= 0 {
+		response.WriteError(w, http.StatusBadRequest, "id must be a positive integer")
+		return
+	}
+	auditors, err := d.Grants.GetManagedAuditors(r.Context(), userID)
+	if err != nil {
+		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
+		return
+	}
+	if auditors == nil {
+		auditors = []grant.ManagedAuditor{}
+	}
+	response.WriteJSONValue(w, http.StatusOK, managedAuditorsBody{Auditors: auditors})
+}
+
+type setManagedAuditorsRequest struct {
+	AuditorIDs []int `json:"auditorIds"`
+}
+
+// handleSetManagedAuditors serves PUT /api/v1/admin/users/{id}/managed-auditors,
+// replacing the admin's whole managed-auditor set. The entity validates the
+// members; updatedBy is the authenticated caller, never a client-supplied
+// value — same rule as handleRevokeGrant.
+func (d *Deps) handleSetManagedAuditors(w http.ResponseWriter, r *http.Request) {
+	if !auth.RequirePrivilege(r.Context(), w, privilege.ManageUsers) {
+		return
+	}
+	if d.Grants == nil {
+		response.WriteError(w, http.StatusInternalServerError, response.ErrMsgInternal)
+		return
+	}
+	userID, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || userID <= 0 {
+		response.WriteError(w, http.StatusBadRequest, "id must be a positive integer")
+		return
+	}
+	var req setManagedAuditorsRequest
+	if err := response.DecodeJSON(w, r, &req); err != nil {
+		return
+	}
+	if req.AuditorIDs == nil {
+		req.AuditorIDs = []int{}
+	}
+
+	updatedBy := actor(r)
+	auditors, err := d.Grants.SetManagedAuditors(r.Context(), userID, req.AuditorIDs, updatedBy)
+	if err != nil {
+		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
+		return
+	}
+	if auditors == nil {
+		auditors = []grant.ManagedAuditor{}
+	}
+	details := map[string]any{"managedAuditorIds": req.AuditorIDs}
+	if label := resolveUserLabel(r.Context(), d, userID); label != "" {
+		details["user"] = label
+	}
+	d.ActivityLog.Log(r.Context(), updatedBy, adminactivity.ActionUpdated, adminactivity.EntityGrant, userID, details)
+	response.WriteJSONValue(w, http.StatusOK, managedAuditorsBody{Auditors: auditors})
 }
 
 // handleRevokeGrant serves DELETE /api/v1/admin/users/{id}/grants/{grantId}.
