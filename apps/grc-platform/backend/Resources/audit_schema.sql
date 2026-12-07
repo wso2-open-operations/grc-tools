@@ -17,6 +17,8 @@
 --   audit_comment           — threaded comments on a control (population + evidence phases)
 --   audit_ai_validation_log — async AI validation results (hints only, append-only)
 --   audit_trail              — immutable event log for an audit
+--   audit_auditor_admin_member — which external auditors an External Auditor Admin
+--                              manages (many-to-many on `user`)
 --   audit_notification       — send-log for every audit-module email (also the
 --                              reminder job's de-dup mechanism)
 --
@@ -546,6 +548,29 @@ CREATE TABLE IF NOT EXISTS audit_control_stage (
   updated_by              VARCHAR(255) NULL,
   PRIMARY KEY (id),
   CONSTRAINT fk_stage_control FOREIGN KEY (control_id) REFERENCES audit_control(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- =============================================================================
+-- audit_auditor_admin_member  (external auditors managed by an External Auditor Admin)
+--
+-- admin_user_id holds grc-platform-audit-external-auditor-admin; auditor_user_id
+-- is an EXTERNAL user holding grc-platform-audit-external-auditor. The admin sees
+-- and acts on the controls assigned to each member. Honoured only while the
+-- admin's grant is ACTIVE (checked at read time by the Compliance Entity).
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS audit_auditor_admin_member (
+  id              INT       NOT NULL AUTO_INCREMENT,
+  admin_user_id   INT       NOT NULL,
+  auditor_user_id INT       NOT NULL,
+  created_at      TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_by      INT       NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_auditor_admin_member (admin_user_id, auditor_user_id),
+  CONSTRAINT fk_aaam_admin   FOREIGN KEY (admin_user_id)   REFERENCES `user`(id) ON DELETE CASCADE,
+  CONSTRAINT fk_aaam_auditor FOREIGN KEY (auditor_user_id) REFERENCES `user`(id) ON DELETE CASCADE,
+  CONSTRAINT fk_aaam_created_by FOREIGN KEY (created_by)   REFERENCES `user`(id) ON DELETE SET NULL,
+  CONSTRAINT chk_aaam_not_self CHECK (admin_user_id <> auditor_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;
