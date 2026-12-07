@@ -77,8 +77,8 @@ func auditScopeWhere(scope domain.Scope, userID int, scopeTeamIDs []int) (string
 		return " AND EXISTS (SELECT 1 FROM audit_control c WHERE c.audit_id = a.id AND c.owner_id = ?)",
 			[]any{userID}
 	case domain.ScopeAssigned:
-		return " AND EXISTS (SELECT 1 FROM audit_control c WHERE c.audit_id = a.id AND c.auditor_id = ?)",
-			[]any{userID}
+		pred, args := assignedAuditorPredicate("c", userID)
+		return " AND EXISTS (SELECT 1 FROM audit_control c WHERE c.audit_id = a.id AND " + pred + ")", args
 	case domain.ScopeTeam:
 		pred, args := teamScopePredicate("c", scopeTeamIDs, userID)
 		return " AND EXISTS (SELECT 1 FROM audit_control c WHERE c.audit_id = a.id AND " + pred + ")", args

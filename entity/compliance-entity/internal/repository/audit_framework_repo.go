@@ -293,9 +293,10 @@ func frameworkScopeWhere(scope domain.Scope, userID int, scopeTeamIDs []int) (st
 			WHERE a.framework_id = audit_framework.id AND c.owner_id = ?)`,
 			[]any{userID}
 	case domain.ScopeAssigned:
+		pred, args := assignedAuditorPredicate("c", userID)
 		return ` AND EXISTS (SELECT 1 FROM audit a JOIN audit_control c ON c.audit_id = a.id
-			WHERE a.framework_id = audit_framework.id AND c.auditor_id = ?)`,
-			[]any{userID}
+			WHERE a.framework_id = audit_framework.id AND ` + pred + `)`,
+			args
 	case domain.ScopeTeam:
 		pred, args := teamScopePredicate("c", scopeTeamIDs, userID)
 		return ` AND EXISTS (SELECT 1 FROM audit a JOIN audit_control c ON c.audit_id = a.id

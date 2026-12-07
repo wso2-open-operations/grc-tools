@@ -110,7 +110,8 @@ func auditTrailScopeWhere(scope domain.Scope, userID int, scopeTeamIDs []int) (s
 	case domain.ScopeOwned:
 		return " AND c.owner_id = ?", []any{userID}
 	case domain.ScopeAssigned:
-		return " AND c.auditor_id = ?", []any{userID}
+		pred, args := assignedAuditorPredicate("c", userID)
+		return " AND " + pred, args
 	case domain.ScopeTeam:
 		pred, args := teamScopePredicate("c", scopeTeamIDs, userID)
 		return " AND " + pred, args
