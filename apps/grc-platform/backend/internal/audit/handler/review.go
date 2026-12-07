@@ -19,17 +19,73 @@ package handler
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/audit/model"
+	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/audit/service"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/response"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/auth"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/privilege"
 )
 
+// isAuditorOrManager reports whether actor is the control's assigned auditor
+// (auditorID is control.auditor_id) or an External Auditor Admin who manages
+// that auditor. The single place the managed-auditor rule lives: every gate
+// that used to compare auditorID to actor.UserID alone goes through here, so
+// an admin sees and acts on exactly the controls the entity's scope SQL
+// returns for them. With no managed auditors this is the old equality check.
+func isAuditorOrManager(actor *auth.UserInfo, auditorID *int) bool {
+	if actor == nil || auditorID == nil {
+		return false
+	}
+	return *auditorID == actor.UserID || managesAuditor(actor, *auditorID)
+}
+
+// managesAuditor reports whether actor administers auditorID — the
+// managed-auditor half of isAuditorOrManager, also what marks an action as
+// taken on that auditor's behalf.
+func managesAuditor(actor *auth.UserInfo, auditorID int) bool {
+	if actor == nil {
+		return false
+	}
+	return slices.Contains(actor.ManagedAuditorIDs, auditorID)
+}
+
+// onBehalfOfContext returns ctx marked so every audit_trail row written
+// through it records that actor acted on behalf of control's auditor — only
+// when actor is not that auditor, does not bypass via ManageControls, and
+// manages them. Otherwise ctx is returned unchanged, so a normal auditor, a
+// ManageControls admin, or a deployment with no managed auditors writes
+// exactly the rows it did before.
+//
+// Call it after the assigned-auditor gate has passed, on the ctx handed to
+// the service calls that write the trail.
+func onBehalfOfContext(ctx context.Context, control *model.AuditControl) context.Context {
+	if control == nil || control.AuditorID == nil || auth.HasPrivilege(ctx, privilege.ManageControls) {
+		return ctx
+	}
+	actor := auth.FromContext(ctx)
+	if actor == nil || *control.AuditorID == actor.UserID {
+		return ctx
+	}
+	for i, id := range actor.ManagedAuditorIDs {
+		if id != *control.AuditorID {
+			continue
+		}
+		uuid := ""
+		if i < len(actor.ManagedAuditorUUIDs) {
+			uuid = actor.ManagedAuditorUUIDs[i]
+		}
+		return service.WithOnBehalfOf(ctx, service.OnBehalfOf{UserID: id, UUID: uuid})
+	}
+	return ctx
+}
+
 // requireAssignedAuditor authorizes population-validation, sample-selection, and
 // evidence-validation actions to the control's assigned auditor POC only —
-// matched by the caller's own resolved user.id against control.AuditorID —
+// matched by the caller's own resolved user.id against control.AuditorID (or,
+// for an External Auditor Admin, one of the auditors they manage) —
 // since those are external-auditor decisions, not internal-reviewer ones.
 //
 // requiredPriv is the auditor privilege for the action — AUDIT_VALIDATE_EVIDENCE
@@ -49,7 +105,7 @@ func requireAssignedAuditor(w http.ResponseWriter, r *http.Request, control *mod
 		return false
 	}
 	actor := auth.FromContext(r.Context())
-	if control.AuditorID == nil || *control.AuditorID != actor.UserID {
+	if !isAuditorOrManager(actor, control.AuditorID) {
 		response.WriteError(w, http.StatusForbidden, response.ErrMsgForbidden)
 		return false
 	}
@@ -80,6 +136,11 @@ type decideRoundParams struct {
 	// postGate runs after the control is fetched — for checks that need it
 	// (requireAssignedAuditor, keyed on control.AuditorID). nil to skip.
 	postGate func(w http.ResponseWriter, r *http.Request, control *model.AuditControl) bool
+	// auditorAction marks the endpoint as an auditor-gated decision, so a
+	// managed-auditor admin's trail rows carry the on-behalf-of auditor. Left
+	// false for the internal-reviewer endpoints, where the actor is never
+	// acting for an auditor even if they also manage one.
+	auditorAction bool
 
 	requiredStatus    string // the control.Status this action is only valid from
 	statusConflictMsg string
@@ -127,6 +188,12 @@ func (h *evidenceHandler) decideRound(w http.ResponseWriter, r *http.Request, p 
 	if !ok {
 		return
 	}
+	// ctx carries the on-behalf-of marker for the trail rows below; everything
+	// else about the request context is unchanged.
+	ctx := r.Context()
+	if p.auditorAction {
+		ctx = onBehalfOfContext(ctx, control)
+	}
 
 	roundID, err := p.latestRoundID(r.Context(), auditID, controlID)
 	if err != nil {
@@ -145,7 +212,7 @@ func (h *evidenceHandler) decideRound(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	statusReq := model.UpdateStatusRequest{Status: controlStatus, Comment: req.Comment}
-	if err := h.controlSvc.UpdateStatus(r.Context(), auditID, controlID, statusReq, actor); err != nil {
+	if err := h.controlSvc.UpdateStatus(ctx, auditID, controlID, statusReq, actor); err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}

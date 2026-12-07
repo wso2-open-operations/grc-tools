@@ -44,6 +44,20 @@ type AuditTrailEntry struct {
 	CreatedByName string          `json:"createdByName"`
 	CreatedAt     time.Time       `json:"createdAt"`
 	Details       json.RawMessage `json:"details,omitempty"`
+	// OnBehalfOf is the external auditor an External Auditor Admin acted for,
+	// lifted from details.onBehalfOfUserId/onBehalfOfUuid and named through
+	// the directory (see trailHandler.resolveTrailActors). Nil — omitted —
+	// for every ordinary entry.
+	OnBehalfOf *TrailOnBehalfOf `json:"onBehalfOf,omitempty"`
+}
+
+// TrailOnBehalfOf identifies the auditor an entry's actor acted for.
+type TrailOnBehalfOf struct {
+	UserID int    `json:"userId"`
+	Name   string `json:"name"`
+	// UUID is the auditor's directory id, kept off the wire — it only keys the
+	// name lookup.
+	UUID string `json:"-"`
 }
 
 // TrailListResponse is the envelope for GET .../trail.

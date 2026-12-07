@@ -603,6 +603,7 @@ func (h *evidenceHandler) reviewEvidence(w http.ResponseWriter, r *http.Request)
 func (h *evidenceHandler) validateEvidence(w http.ResponseWriter, r *http.Request) {
 	h.decideRound(w, r, decideRoundParams{
 		postGate:          assignedAuditorGate(privilege.ValidateEvidence),
+		auditorAction:     true,
 		requiredStatus:    "EVIDENCE_UNDER_VALIDATION",
 		statusConflictMsg: "evidence can only be validated while it is under auditor validation",
 		latestRoundID: func(ctx context.Context, auditID, controlID int) (int, error) {
@@ -820,7 +821,7 @@ func (h *evidenceHandler) requireEvidenceFileAccess(w http.ResponseWriter, r *ht
 		return true
 	}
 	actor := auth.FromContext(ctx)
-	if auditorID == nil || *auditorID != actor.UserID {
+	if !isAuditorOrManager(actor, auditorID) {
 		response.WriteError(w, http.StatusForbidden, response.ErrMsgForbidden)
 		return false
 	}
@@ -889,7 +890,7 @@ func canViewEvidence(r *http.Request, control *model.AuditControl) bool {
 		return true
 	}
 	actor := auth.FromContext(r.Context())
-	return control.AuditorID != nil && *control.AuditorID == actor.UserID
+	return isAuditorOrManager(actor, control.AuditorID)
 }
 
 // listEvidence handles GET /api/v1/audits/{id}/controls/{controlId}/evidence.

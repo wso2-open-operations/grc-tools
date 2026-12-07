@@ -202,7 +202,7 @@ func canViewPopulation(r *http.Request, control *model.AuditControl) bool {
 		return true
 	}
 	actor := auth.FromContext(ctx)
-	return control.AuditorID != nil && *control.AuditorID == actor.UserID
+	return isAuditorOrManager(actor, control.AuditorID)
 }
 
 // resolvePopulationUploaders batch-resolves each file's CreatedByName from
@@ -388,7 +388,7 @@ func (h *evidenceHandler) downloadPopulationFile(w http.ResponseWriter, r *http.
 		!auth.HasPrivilegeIn(ctx, privilege.ManageControls, teamID) &&
 		!auth.HasPrivilegeIn(ctx, privilege.ViewAllAudits, teamID) {
 		actor := auth.FromContext(ctx)
-		if f.AuditorID == nil || *f.AuditorID != actor.UserID {
+		if !isAuditorOrManager(actor, f.AuditorID) {
 			response.WriteError(w, http.StatusForbidden, response.ErrMsgForbidden)
 			return
 		}
@@ -664,6 +664,7 @@ func (h *evidenceHandler) reviewPopulation(w http.ResponseWriter, r *http.Reques
 func (h *evidenceHandler) validatePopulation(w http.ResponseWriter, r *http.Request) {
 	h.decideRound(w, r, decideRoundParams{
 		postGate:          assignedAuditorGate(privilege.ValidateEvidence),
+		auditorAction:     true,
 		requiredStatus:    "POPULATION_UNDER_VALIDATION",
 		statusConflictMsg: "population can only be validated while it is under auditor validation",
 		latestRoundID: func(ctx context.Context, auditID, controlID int) (int, error) {
