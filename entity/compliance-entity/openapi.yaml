@@ -4081,6 +4081,131 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /risk/review-completions/claim:
+    post:
+      tags:
+      - Risk Review
+      summary: Atomically claim a register's quarterly review completion
+      description: The guard behind the "Completed the Risk Review for Qx" button. The insert (unique on register, year and quarter) is the claim - the caller that wins it owns sending the review email. A quarter that was already completed returns claimed=false with a 200 and the existing completion, so the caller can say who completed it; that is a normal outcome, not an error. On a win only the id is returned - no read-back is made, so nothing can fail after the insert has committed.
+      operationId: claimRiskReviewCompletion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClaimRiskReviewCompletionRequest'
+      responses:
+        '200':
+          description: Whether this caller now owns sending the review
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClaimRiskReviewCompletionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /risk/review-completions/{id}/claim:
+    delete:
+      tags:
+      - Risk Review
+      summary: Release a claim whose email failed
+      description: Deletes the completion row so the quarter can be completed again. Used only when the email failed after the claim succeeded.
+      operationId: releaseRiskReviewCompletion
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          format: int64
+      responses:
+        '204':
+          description: No content
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /risk/review-completions:
+    get:
+      tags:
+      - Risk Review
+      summary: List a register's quarterly review completions
+      operationId: listRiskReviewCompletions
+      parameters:
+      - name: registerId
+        in: query
+        required: true
+        schema:
+          type: integer
+      - name: year
+        in: query
+        required: false
+        schema:
+          type: integer
+      - name: quarter
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - Q1
+          - Q2
+          - Q3
+          - Q4
+      responses:
+        '200':
+          description: Completions, newest first
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListRiskReviewCompletionsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /risk/quarterly-reassessments:
+    get:
+      tags:
+      - Risk Review
+      summary: List the risks reassessed in a register within a date window
+      description: One row per risk with a REAL assessment saved in [from, to) - the synthetic assessment the register migration and bulk importer write (assessed_by 'risk-sheet-migration') is not a reassessment and is excluded - carrying its LATEST assessment there, the residual rating before the window (the last earlier assessment, else the gross score) and after. The window is on risk_assessment.created_at - when the assessment was saved - not on its reassessmentDate, which the Reassess dialog forces to be today or later (it is the next due date), and not on risk.risk_quarter, which is the quarter the risk was raised in. Owner, assigner and approver are ids and UUIDs only; the caller resolves names.
+      operationId: listQuarterlyReassessments
+      parameters:
+      - name: registerId
+        in: query
+        required: true
+        schema:
+          type: integer
+      - name: from
+        in: query
+        required: true
+        description: Window start, inclusive (YYYY-MM-DD).
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: true
+        description: Window end, exclusive (YYYY-MM-DD).
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: Reassessed risks, ordered by risk code
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListQuarterlyReassessmentsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /admin-activity-log:
     post:
       tags:
@@ -6040,6 +6165,128 @@ components:
           type: integer
           format: int64
           description: Omitted when claimed is false.
+    ClaimRiskReviewCompletionRequest:
+      type: object
+      required:
+      - sourceRegisterId
+      - riskYear
+      - riskQuarter
+      - createdBy
+      properties:
+        sourceRegisterId:
+          type: integer
+        riskYear:
+          type: integer
+        riskQuarter:
+          type: string
+          enum:
+          - Q1
+          - Q2
+          - Q3
+          - Q4
+        createdBy:
+          type: string
+          description: UUID of the user completing the review.
+    ClaimRiskReviewCompletionResponse:
+      type: object
+      required:
+      - claimed
+      properties:
+        claimed:
+          type: boolean
+        id:
+          type: integer
+          format: int64
+          description: Present only when claimed is true.
+        completion:
+          $ref: '#/components/schemas/RiskReviewCompletion'
+    RiskReviewCompletion:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        sourceRegisterId:
+          type: integer
+        riskYear:
+          type: integer
+        riskQuarter:
+          type: string
+          enum:
+          - Q1
+          - Q2
+          - Q3
+          - Q4
+        createdBy:
+          type: string
+          description: UUID of the user who completed it.
+        createdOn:
+          type: string
+          format: date-time
+    ListRiskReviewCompletionsResponse:
+      type: object
+      properties:
+        completions:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskReviewCompletion'
+    QuarterlyReassessment:
+      type: object
+      properties:
+        riskId:
+          type: integer
+        riskCode:
+          type: string
+        riskTitle:
+          type: string
+        riskDescription:
+          type: string
+        impactDescription:
+          type: string
+        ownerId:
+          type: integer
+        ownerUuid:
+          type: string
+        assignerId:
+          type: integer
+        assignerUuid:
+          type: string
+        managementApproverId:
+          type: integer
+          nullable: true
+        managementApproverUuid:
+          type: string
+          nullable: true
+        assessedOn:
+          type: string
+          format: date-time
+          description: When the assessment was saved - the date that places a risk in a quarter.
+        nextReassessmentDate:
+          type: string
+          format: date
+          description: The next due date the assessor entered; not when the assessment happened.
+        progress:
+          type: string
+        assessedBy:
+          type: string
+          description: UUID of the assessor.
+        previousRating:
+          type: integer
+          nullable: true
+        previousLevel:
+          type: string
+          nullable: true
+        newRating:
+          type: integer
+        newLevel:
+          type: string
+    ListQuarterlyReassessmentsResponse:
+      type: object
+      properties:
+        reassessments:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuarterlyReassessment'
     ClaimRiskReminderRequest:
       type: object
       required:

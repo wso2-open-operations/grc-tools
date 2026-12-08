@@ -65,6 +65,7 @@ func NewRouter(db *sql.DB, store *storage.Service) http.Handler {
 	riskEvidenceRepo := repository.NewRiskEvidenceRepository(db)
 	riskAssessmentRepo := repository.NewRiskAssessmentRepository(db)
 	riskReminderRepo := repository.NewRiskReminderRepository(db)
+	riskReviewRepo := repository.NewRiskReviewRepository(db)
 	privilegeRepo := repository.NewPrivilegeRepository(db)
 	grantRepo := repository.NewGrantRepository(db)
 	riskDashboardRepo := repository.NewRiskDashboardRepository(db)
@@ -107,6 +108,7 @@ func NewRouter(db *sql.DB, store *storage.Service) http.Handler {
 	riskEvidenceSvc := service.NewRiskEvidenceService(riskEvidenceRepo, riskActionPlanRepo)
 	riskAssessmentSvc := service.NewRiskAssessmentService(riskAssessmentRepo)
 	riskReminderSvc := service.NewRiskReminderService(riskReminderRepo)
+	riskReviewSvc := service.NewRiskReviewService(riskReviewRepo)
 	privilegeSvc := service.NewPrivilegeService(privilegeRepo)
 	// Deliberately NOT wrapped in a cache, unlike userSvc above: grants are on
 	// the revocation path and must be fresh on every request.
@@ -145,6 +147,7 @@ func NewRouter(db *sql.DB, store *storage.Service) http.Handler {
 	riskEvidenceH := handler.NewRiskEvidenceHandler(riskEvidenceSvc)
 	riskAssessmentH := handler.NewRiskAssessmentHandler(riskAssessmentSvc)
 	riskReminderH := handler.NewRiskReminderHandler(riskReminderSvc)
+	riskReviewH := handler.NewRiskReviewHandler(riskReviewSvc)
 	privilegeH := handler.NewPrivilegeHandler(privilegeSvc)
 	grantH := handler.NewGrantHandler(grantSvc)
 	riskDashboardH := handler.NewRiskDashboardHandler(riskDashboardSvc)
@@ -413,6 +416,14 @@ func NewRouter(db *sql.DB, store *storage.Service) http.Handler {
 	// off a risk, and nothing lists these rows.
 	mux.HandleFunc("POST /risk/reminders/claim", riskReminderH.ClaimRiskReminder)
 	mux.HandleFunc("DELETE /risk/reminders/{id}/claim", riskReminderH.ReleaseRiskReminderClaim)
+
+	// Quarterly risk review — the completion claim/release/read behind the
+	// "Completed the Risk Review for Qx" button, and the reassessed-risks read
+	// its report is built from.
+	mux.HandleFunc("POST /risk/review-completions/claim", riskReviewH.ClaimRiskReviewCompletion)
+	mux.HandleFunc("DELETE /risk/review-completions/{id}/claim", riskReviewH.ReleaseRiskReviewCompletion)
+	mux.HandleFunc("GET /risk/review-completions", riskReviewH.ListRiskReviewCompletions)
+	mux.HandleFunc("GET /risk/quarterly-reassessments", riskReviewH.ListQuarterlyReassessments)
 
 	// Admin activity log
 	mux.HandleFunc("POST /admin-activity-log", adminActivityLogH.CreateAdminActivityLog)
