@@ -306,6 +306,36 @@ func (s *Set) HasRole(roles ...string) bool {
 	return false
 }
 
+// ScopedGrantsForRole returns the caller's grants of role that are scoped to a
+// RISK TEAM — GLOBAL grants and AUDIT_TEAM grants are left out (an audit team's
+// id lives in a different id space and can coincide with a register's). For
+// features that act per register for the people holding one named role there,
+// such as the quarterly review button.
+func (s *Set) ScopedGrantsForRole(role string) []Grant {
+	if s == nil {
+		return nil
+	}
+	var out []Grant
+	for _, g := range s.grants {
+		if g.RoleName == role && g.ScopeType == ScopeRiskTeam {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// HasRoleIn reports whether the caller holds role scoped to that specific team.
+// A GLOBAL grant of the role does not count: this answers "is this person the
+// role's holder FOR this team", which a global holder is not.
+func (s *Set) HasRoleIn(role string, teamID int) bool {
+	for _, g := range s.ScopedGrantsForRole(role) {
+		if g.ScopeID == teamID {
+			return true
+		}
+	}
+	return false
+}
+
 // IsEmpty reports whether the caller holds no grants at all.
 //
 // Such a caller is not necessarily unauthorised: they reach exactly the risks
