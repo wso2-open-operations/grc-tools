@@ -781,3 +781,38 @@ func TestLoadAuthAudienceDeduplicates(t *testing.T) {
 		t.Fatalf("Audiences = %v, want [webapp-aud]", got)
 	}
 }
+
+// Completing a review emails a report to many people and cannot be undone, so
+// only the two exact spellings may override the built-in default — a typo must
+// leave it OFF rather than resolve to "on".
+func TestRiskReviewCompletionOverride(t *testing.T) {
+	tests := []struct {
+		name string
+		env  string
+		want bool
+	}{
+		{"unset/empty uses the code default", "", RiskReviewCompletionDefault},
+		{"true enables", "true", true},
+		{"false disables", "false", false},
+		{"typo uses the code default", "ture", RiskReviewCompletionDefault},
+		{"TRUE is not true", "TRUE", RiskReviewCompletionDefault},
+		{"1 is not true", "1", RiskReviewCompletionDefault},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("RISK_REVIEW_COMPLETION_ENABLED", tt.env)
+			if got := riskReviewCompletionEnabled(); got != tt.want {
+				t.Errorf("riskReviewCompletionEnabled() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// Guards the shipped default: switching the feature on is a deliberate release
+// decision, so this failing is the reminder to update the docs and each
+// environment's override.
+func TestRiskReviewCompletionDefaultIsOff(t *testing.T) {
+	if RiskReviewCompletionDefault {
+		t.Fatal("RiskReviewCompletionDefault must ship off")
+	}
+}

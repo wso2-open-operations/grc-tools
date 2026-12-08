@@ -64,6 +64,7 @@ func buildRiskDeps(
 	scimClient *scim.Client,
 	emailCfg config.EmailConfig,
 	leadEscalationEmails bool,
+	reviewCompletionEnabled bool,
 	activityLog *adminactivity.Client,
 	aiGatewayCfg config.AIGatewayConfig,
 ) riskhandler.Deps {
@@ -98,6 +99,8 @@ func buildRiskDeps(
 		BulkImport:                  newBulkImporter(ec, scimClient),
 		Risk:                        riskservice.NewRiskService(riskRepo, actionPlanRepo),
 		Assessment:                  riskservice.NewRiskAssessmentService(riskentity.NewAssessmentRepository(ec)),
+		Review:                      riskservice.NewReviewService(riskentity.NewReviewRepository(ec)),
+		ReviewCompletionEnabled:     reviewCompletionEnabled,
 		Team:                        riskservice.NewTeamService(riskTeamRepo),
 		Score:                       riskservice.NewRiskScoreService(riskentity.NewRiskScoreRepository(ec)),
 		Category:                    riskservice.NewRiskCategoryService(riskCategoryRepo),

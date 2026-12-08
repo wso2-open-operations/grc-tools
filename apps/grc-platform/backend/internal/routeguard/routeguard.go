@@ -215,6 +215,10 @@ var externalVisible = map[string]bool{
 	"POST /api/v1/risks/{id}/escalate":                              false,
 	"GET /api/v1/risks/{id}/escalations":                            false,
 	"POST /api/v1/risks/escalations/run":                            false,
+	// Quarterly risk review: Risk Assigner of that register only.
+	"GET /api/v1/risks/quarterly-reviews":                                         false,
+	"GET /api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/preview":   false,
+	"POST /api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/complete": false,
 	// Bulk risk import: Compliance Admin only (RISK_BULK_UPLOAD, GLOBAL).
 	"GET /api/v1/risks/bulk-import/template":                     false,
 	"POST /api/v1/risks/bulk-import":                             false,
