@@ -51,6 +51,7 @@ func contextForRealGrants(t *testing.T, grants ...grant.Grant) context.Context {
 	resolver := stubResolver{
 		"risk-owner":           {privilege.ViewRisks, privilege.OwnerApproveRisk},
 		"risk-compliance-team": {privilege.ViewRisks, privilege.ViewAllRisks},
+		"risk-assigner":        {privilege.ViewRisks, privilege.CreateRisk, privilege.UpdateRisk},
 		"audit-auditor":        {privilege.ViewAudits},
 	}
 	set := grant.Resolve(grants, resolver)

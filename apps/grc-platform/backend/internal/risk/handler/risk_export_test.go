@@ -225,6 +225,41 @@ func TestHandleExportRisks_AssignerMayExport(t *testing.T) {
 	}
 }
 
+// TestHandleExportRisks_RegisterScopedAssignerMayExport: a Risk Assigner whose
+// grant is scoped to one register (no global RISK_VIEW_RISKS) passes the gate
+// through RISK_CREATE and is served only that register's risks — both scope
+// filters applied on every page.
+func TestHandleExportRisks_RegisterScopedAssignerMayExport(t *testing.T) {
+	assigner := grant.Grant{
+		RoleName:      "risk-assigner",
+		ScopeType:     grant.ScopeRiskTeam,
+		ScopeID:       asgardeo,
+		ScopeBasis:    "SOURCE_REGISTER",
+		ScopeTeamType: grant.TeamSourceRegister,
+	}
+	risk := &pagedRiskSvc{items: makeItems(250)}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/risks/export", nil).
+		WithContext(contextForRealGrants(t, assigner))
+	rec := httptest.NewRecorder()
+
+	exportDeps(risk).handleExportRisks(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(risk.calls) != 2 {
+		t.Fatalf("List called %d times, want 2", len(risk.calls))
+	}
+	for i, f := range risk.calls {
+		if !containsInt(f.ScopeSourceRegisterIDs, asgardeo) {
+			t.Errorf("call %d ScopeSourceRegisterIDs = %v, want to contain %d", i, f.ScopeSourceRegisterIDs, asgardeo)
+		}
+		if !containsInt(f.ScopeAssignmentTeamIDs, asgardeo) {
+			t.Errorf("call %d ScopeAssignmentTeamIDs = %v, want to contain %d", i, f.ScopeAssignmentTeamIDs, asgardeo)
+		}
+	}
+}
+
 // TestHandleExportRisks_ComplianceScopedToNothing: a Compliance Team grant that
 // carries no risk team (an AUDIT_TEAM-scoped one) passes the gate but is scoped
 // to nothing, so the file is header-only and the service is never queried —
