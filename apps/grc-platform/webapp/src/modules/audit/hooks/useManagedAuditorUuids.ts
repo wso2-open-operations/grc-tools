@@ -33,7 +33,11 @@ export function useManagedAuditorUuids(): readonly string[] {
     staleTime: 5 * 60 * 1000,
     queryFn: async (): Promise<string[]> => {
       const res = await authFetch(`${BACKEND_BASE_URL}/api/v1/me/profile`);
-      if (!res.ok) return [];
+      if (!res.ok) {
+        // Throw rather than return []: a failed request must not be cached as
+        // "manages nobody" for staleTime, and the app's retry policy keys off status.
+        throw Object.assign(new Error(`Failed to load profile: ${res.status}`), { status: res.status });
+      }
       const body = (await res.json()) as { managed_auditor_uuids?: string[] | null };
       return body.managed_auditor_uuids ?? [];
     },

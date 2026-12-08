@@ -90,7 +90,15 @@ func TestCreateGrant_ManagedAuditorIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, present := got["managedAuditorIds"]; present {
-		t.Errorf("managedAuditorIds must be omitted when empty, got %v", got)
+		t.Errorf("managedAuditorIds must be omitted when nil, got %v", got)
+	}
+
+	// An explicit empty list must reach the entity so it can clear the set.
+	if _, err := repo.CreateGrant(ctx, 9, CreateGrantRequest{RoleID: 3, ScopeType: "GLOBAL", CreatedBy: "a", ManagedAuditorIDs: []int{}}); err != nil {
+		t.Fatal(err)
+	}
+	if v, present := got["managedAuditorIds"]; !present || !reflect.DeepEqual(v, []any{}) {
+		t.Errorf("managedAuditorIds = %v (present=%v), want explicit []", v, present)
 	}
 }
 

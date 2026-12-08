@@ -67,8 +67,9 @@ type Repository interface {
 // ScopeID must be omitted (0) when ScopeType is GLOBAL.
 //
 // ManagedAuditorIDs is only meaningful when the role is External Auditor Admin;
-// the entity rejects it for any other role. Nil or empty is omitted from the
-// payload, so a plain grant is byte-for-byte what it was before this field.
+// the entity rejects it for any other role. Nil is omitted from the payload, so
+// a plain grant is byte-for-byte what it was before this field. An explicit
+// empty slice is sent as [], which clears the stored set.
 type CreateGrantRequest struct {
 	RoleID    int
 	ScopeType string
@@ -190,7 +191,7 @@ func (r *entityRepository) CreateGrant(ctx context.Context, userID int, req Crea
 		"scopeId":   req.ScopeID,
 		"createdBy": req.CreatedBy,
 	}
-	if len(req.ManagedAuditorIDs) > 0 {
+	if req.ManagedAuditorIDs != nil {
 		body["managedAuditorIds"] = req.ManagedAuditorIDs
 	}
 	var g Grant

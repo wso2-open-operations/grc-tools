@@ -590,6 +590,28 @@ func (r *grantRepo) ReplaceManagedAuditors(ctx context.Context, adminUserID int,
 		return fmt.Errorf("grant.ReplaceManagedAuditors begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Lock the admin's active External Auditor Admin grant rows and require one.
+	// RevokeGrant's UPDATE takes the same row lock, so a concurrent revoke either
+	// commits first (no active row here, we refuse) or waits for us and then
+	// clears the set we wrote. Without the locking read, a replacement that
+	// started before a revoke could write after it and survive the revoke.
+	var lockedID int
+	err = tx.QueryRowContext(ctx, `
+		SELECT g.id
+		FROM   user_role_grant g
+		JOIN   `+"`role`"+` r ON r.id = g.role_id
+		WHERE  g.user_id = ? AND g.status = 'ACTIVE' AND r.status = 'ACTIVE' AND r.role_name = ?
+		LIMIT  1
+		FOR UPDATE`, adminUserID, domain.ExternalAuditorAdminRoleName).Scan(&lockedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &apierror.ValidationError{
+			Msg: "user does not hold an active " + domain.ExternalAuditorAdminRoleName + " grant"}
+	}
+	if err != nil {
+		return fmt.Errorf("grant.ReplaceManagedAuditors lock grant: %w", err)
+	}
+
 	if err := replaceManagedAuditors(ctx, tx, adminUserID, auditorIDs, updatedBy); err != nil {
 		return err
 	}
