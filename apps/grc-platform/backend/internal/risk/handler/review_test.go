@@ -491,9 +491,42 @@ func TestComplete_ClaimErrorSendsNothing(t *testing.T) {
 	}
 }
 
+// A failed Compliance Admin lookup must stop the completion before the claim:
+// the claim is final, so sending without the admins would leave them out for good.
+func TestComplete_AdminLookupFailureStopsBeforeClaim(t *testing.T) {
+	rev := &fakeReview{rows: sampleRows(), claimOK: true, claimID: 7}
+	es, em := newEmailServer(t)
+	d := reviewDeps(t, rev, em)
+	d.reviewEmails = nil // use the real recipient path, which does the lookup
+	d.Grants = &stubGrants{err: errors.New("grants down")}
+	fixedNow(t, dec8)
+
+	if got := complete(d, assignerOf(regID)).Code; got < 500 {
+		t.Fatalf("status %d, want a 5xx", got)
+	}
+	if rev.claimCalls != 0 {
+		t.Errorf("claimed %d time(s) although the recipient lookup failed", rev.claimCalls)
+	}
+	if len(es.sends) != 0 {
+		t.Error("emailed although the recipient lookup failed")
+	}
+}
+
+func TestPreview_AdminLookupFailureIsAnError(t *testing.T) {
+	d := reviewDeps(t, &fakeReview{rows: sampleRows()}, nil)
+	d.reviewEmails = nil
+	d.Grants = &stubGrants{err: errors.New("grants down")}
+	fixedNow(t, dec8)
+
+	if got := call(d.handleReviewPreview, http.MethodGet, assignerOf(regID), "3", "2026", "Q4").Code; got < 500 {
+		t.Fatalf("status %d, want a 5xx", got)
+	}
+}
+
 // ---- preview and status -----------------------------------------------------
 
 func TestPreview_Counts(t *testing.T) {
+	fixedNow(t, dec8)
 	d := reviewDeps(t, &fakeReview{rows: sampleRows()}, nil)
 	rec := call(d.handleReviewPreview, http.MethodGet, assignerOf(regID), "3", "2026", "Q4")
 	var resp reviewPreviewResponse
@@ -553,6 +586,7 @@ func TestReviewReportRows_OnlyLooksUpUUIDs(t *testing.T) {
 func TestPreview_ReportsWhetherEmailIsEnabled(t *testing.T) {
 	_, on := newEmailServer(t)
 	off := emailer.New("http://unused.invalid", "n@example.com", "http://unused.invalid/token", "id", "secret", false)
+	fixedNow(t, dec8)
 	for name, c := range map[string]struct {
 		em   *emailer.Client
 		want bool

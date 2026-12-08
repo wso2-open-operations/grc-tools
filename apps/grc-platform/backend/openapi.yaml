@@ -4187,7 +4187,7 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
         '502':
-          description: The review email could not be sent; nothing was recorded
+          description: The review email was not sent, or the email service did not answer. A refused send releases the completion so the review can be retried; an unanswered send keeps it, because delivery is unknown and a retry would risk emailing everyone twice (the retry returns 409)
           content:
             application/json:
               schema:

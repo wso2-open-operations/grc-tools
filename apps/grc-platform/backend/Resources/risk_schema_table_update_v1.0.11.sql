@@ -9,7 +9,12 @@
 -- risk_year/risk_quarter are the quarter REVIEWED, not the quarter it was
 -- completed in (a review can be completed up to 14 days after quarter end).
 --
--- Rollback: DROP TABLE risk_review_completion; — nothing else reads it.
+-- Rollback: keep risk_review_completion when rolling the application back. It
+-- holds the claim that stops a quarter's review email being sent twice, and the
+-- completion history; reapplying this migration after a DROP creates an empty
+-- table, and re-enabling completion could then email an already-sent quarter
+-- again. Drop it only when it is empty, or restore it from a backup before
+-- completion is re-enabled. Nothing else reads it.
 
 USE grc_platform;
 

@@ -56,6 +56,10 @@ var reviewNow = func() time.Time { return time.Now().UTC() }
 // leaving the claim behind would strand the quarter as completed with no email.
 const reviewReleaseTimeout = 15 * time.Second
 
+// reviewWriteTimeout replaces the server-wide write deadline for the completion
+// route: the email send (up to 60s) plus time to write the response.
+const reviewWriteTimeout = 90 * time.Second
+
 // reviewReportMaxRows caps the report. The attachment travels as a JSON array of
 // integers — roughly three times the file's size — through a service with a 10s
 // client timeout, so an unbounded report would fail unpredictably instead of
@@ -248,9 +252,14 @@ func (d *Deps) handleReviewPreview(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusUnprocessableEntity, msg)
 		return
 	}
+	recipients, err := d.reviewRecipientEmails(ctx, registerID, rows)
+	if err != nil {
+		response.MapServiceError(ctx, w, err, response.ErrMsgInternal)
+		return
+	}
 	response.WriteJSONValue(w, http.StatusOK, reviewPreviewResponse{
 		ReassessedCount: len(rows),
-		RecipientCount:  len(d.reviewRecipientEmails(ctx, registerID, rows)),
+		RecipientCount:  len(recipients),
 		EmailEnabled:    d.Email.Enabled(),
 	})
 }
@@ -310,7 +319,13 @@ func (d *Deps) handleCompleteReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	recipients := d.reviewRecipientEmails(ctx, registerID, rows)
+	// A failed Compliance Admin lookup stops here, before the claim: the claim is
+	// final, so going on would leave those admins out of the email for good.
+	recipients, err := d.reviewRecipientEmails(ctx, registerID, rows)
+	if err != nil {
+		response.MapServiceError(ctx, w, err, response.ErrMsgInternal)
+		return
+	}
 	if len(recipients) == 0 {
 		response.WriteError(w, http.StatusUnprocessableEntity, "there is nobody to email: none of the review's recipients has a deliverable address")
 		return
@@ -324,6 +339,11 @@ func (d *Deps) handleCompleteReview(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusInternalServerError, response.ErrMsgInternal)
 		return
 	}
+
+	// The send can take up to the emailer's timeout, longer than the server-wide
+	// 30s write deadline; without this the response would be lost after a send
+	// that succeeded, and a retry would get a 409.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(reviewWriteTimeout))
 
 	claimed, claimID, existing, err := d.Review.Claim(ctx, registerID, q, by, now)
 	if err != nil {
@@ -451,12 +471,16 @@ func reviewRecipientIDs(rows []model.QuarterlyReassessment, complianceAdminIDs [
 // reviewRecipientEmails resolves those ids to deliverable addresses with the
 // same rule every other risk email uses: inactive people and people with no
 // address on file are dropped, and a person who fills two roles is emailed once.
-func (d *Deps) reviewRecipientEmails(ctx context.Context, registerID int, rows []model.QuarterlyReassessment) []string {
-	ids := reviewRecipientIDs(rows, d.reviewComplianceAdminIDs(ctx, registerID))
-	if d.reviewEmails != nil {
-		return d.reviewEmails(ctx, ids)
+func (d *Deps) reviewRecipientEmails(ctx context.Context, registerID int, rows []model.QuarterlyReassessment) ([]string, error) {
+	adminIDs, err := d.reviewComplianceAdminIDs(ctx, registerID)
+	if err != nil {
+		return nil, err
 	}
-	return d.resolveRecipientEmails(ctx, reviewEvent, 0, ids)
+	ids := reviewRecipientIDs(rows, adminIDs)
+	if d.reviewEmails != nil {
+		return d.reviewEmails(ctx, ids), nil
+	}
+	return d.resolveRecipientEmails(ctx, reviewEvent, 0, ids), nil
 }
 
 // reviewComplianceAdminIDs finds the register's Compliance Admins by
@@ -465,24 +489,24 @@ func (d *Deps) reviewRecipientEmails(ctx context.Context, registerID int, rows [
 // who are not among this email's recipients.
 //
 // Scoped to the register, so a Compliance Admin of another register is not
-// emailed (a GLOBAL grant matches every register). A failed lookup is logged and
-// treated as "none": the review must still reach the assigners, owners and
-// approvers.
-func (d *Deps) reviewComplianceAdminIDs(ctx context.Context, registerID int) []int {
+// emailed (a GLOBAL grant matches every register). A failed lookup is returned,
+// not treated as "none": the completion is final, so sending without the admins
+// would leave them out for good. No admins found is not an error.
+func (d *Deps) reviewComplianceAdminIDs(ctx context.Context, registerID int) ([]int, error) {
 	if d.Grants == nil {
-		return nil
+		return nil, nil
 	}
 	candidates, err := d.Grants.Candidates(ctx, privilege.ComplianceApproveRisk, []int{registerID})
 	if err != nil {
-		slog.WarnContext(ctx, "risk review: failed to resolve compliance admins, sending without them",
+		slog.ErrorContext(ctx, "risk review: failed to resolve compliance admins",
 			"registerId", registerID, "err", err)
-		return nil
+		return nil, err
 	}
 	ids := make([]int, 0, len(candidates))
 	for _, c := range candidates {
 		ids = append(ids, c.ID)
 	}
-	return ids
+	return ids, nil
 }
 
 // ---- report rows ------------------------------------------------------------
