@@ -95,6 +95,8 @@ func TestCreateRiskAssessment_AppliesRiskChanges(t *testing.T) {
 	mock.ExpectExec(re("INSERT INTO risk_assessment")).WillReturnResult(sqlmock.NewResult(9, 1))
 	mock.ExpectExec(re("UPDATE risk SET owner_id = ?, management_approver_id = ?, implementation_date = ?, updated_by = ?, updated_at = NOW() WHERE id = ?")).
 		WithArgs(7, 8, "2026-12-31", "u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(re("UPDATE risk_escalation e JOIN risk r")).
+		WithArgs("u-1", 42).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(re("INSERT INTO risk_change_log")).
 		WithArgs(42, "u-1", "UPDATE", &field, &oldV, &newV, (*string)(nil)).
 		WillReturnResult(sqlmock.NewResult(1, 1))
@@ -259,6 +261,38 @@ func TestCreateRiskAssessment_RollsBackWhenRiskHasNoStandardPlan(t *testing.T) {
 	var nf *apierror.NotFoundError
 	if !errors.As(err, &nf) {
 		t.Fatalf("expected NotFoundError, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCreateRiskAssessment_ResolvesEscalationWhenDateMovedOut: moving the
+// implementation date out of the past resolves the open escalation so the risk
+// leaves the Overdue Risks tab. The query excludes ESCALATED risks, whose
+// escalation may only end through the escalation flow, and no status flip is
+// issued: the risk's workflow_status is never touched here.
+func TestCreateRiskAssessment_ResolvesEscalationWhenDateMovedOut(t *testing.T) {
+	repo, mock := newRiskAssessmentRepoMock(t)
+	date := "2099-01-01"
+	req := assessmentReq()
+	req.ImplementationDate = &date
+
+	expectScoreLookup(mock)
+	mock.ExpectBegin()
+	mock.ExpectExec(re("INSERT INTO risk_assessment")).WillReturnResult(sqlmock.NewResult(9, 1))
+	mock.ExpectExec(re("UPDATE risk SET implementation_date = ?, updated_by = ?, updated_at = NOW() WHERE id = ?")).
+		WithArgs("2099-01-01", "u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(re("UPDATE risk_escalation e JOIN risk r ON r.id = e.risk_id SET e.status = 'RESOLVED', e.updated_by = ? "+
+		"WHERE e.risk_id = ? AND e.status = 'OPEN' "+
+		"AND r.workflow_status <> 'ESCALATED' "+
+		"AND r.implementation_date IS NOT NULL AND r.implementation_date >= CURDATE()")).
+		WithArgs("u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	expectAssessmentReadBack(mock)
+
+	if _, err := repo.CreateRiskAssessment(context.Background(), 42, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
