@@ -141,6 +141,25 @@ type ReminderRepository interface {
 	ReleaseClaim(ctx context.Context, reminderID int64) error
 }
 
+// ReviewRepository is the data-access contract for the quarterly risk review:
+// the completion record (risk_review_completion) and the reassessed-risks read
+// the report is built from.
+type ReviewRepository interface {
+	// ListReassessed returns, per risk in the register, its latest assessment
+	// saved in [from, to) (YYYY-MM-DD).
+	ListReassessed(ctx context.Context, registerID int, from, to string) ([]model.QuarterlyReassessment, error)
+	// ListCompletions returns a register's completions for one year and quarter
+	// (year 0 / empty quarter = any).
+	ListCompletions(ctx context.Context, registerID, year int, quarter string) ([]model.ReviewCompletion, error)
+	// Claim atomically records the completion — the insert IS the claim, and the
+	// caller that wins it owns sending the email. claimed=false means the quarter
+	// was already completed (existing says by whom); not an error.
+	Claim(ctx context.Context, registerID, year int, quarter, by string) (claimed bool, id int64, existing *model.ReviewCompletion, err error)
+	// Release deletes a claim whose email failed, so the quarter can be completed
+	// again.
+	Release(ctx context.Context, id int64) error
+}
+
 // HistoryRepository is the data-access contract for a risk's history — the
 // risk_change_log table, which holds both field diffs and workflow events.
 type HistoryRepository interface {
