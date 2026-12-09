@@ -307,7 +307,7 @@ func (s *Set) HasRole(roles ...string) bool {
 }
 
 // ScopedGrantsForRole returns the caller's grants of role that are scoped to a
-// RISK TEAM — GLOBAL grants and AUDIT_TEAM grants are left out (an audit team's
+// RISK TEAM that can hold risks (SOURCE_REGISTER or BOTH, as RegisterScopeIDs) — GLOBAL grants and AUDIT_TEAM grants are left out (an audit team's
 // id lives in a different id space and can coincide with a register's). For
 // features that act per register for the people holding one named role there,
 // such as the quarterly review button.
@@ -317,7 +317,8 @@ func (s *Set) ScopedGrantsForRole(role string) []Grant {
 	}
 	var out []Grant
 	for _, g := range s.grants {
-		if g.RoleName == role && g.ScopeType == ScopeRiskTeam {
+		if g.RoleName == role && g.ScopeType == ScopeRiskTeam &&
+			(g.ScopeTeamType == TeamSourceRegister || g.ScopeTeamType == TeamBoth) {
 			out = append(out, g)
 		}
 	}

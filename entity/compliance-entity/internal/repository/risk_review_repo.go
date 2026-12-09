@@ -162,7 +162,8 @@ const importedAssessmentMarker = migrationEscalationMarker
 // quarterlyReassessmentsQuery returns one row per risk that has a REAL
 // assessment saved in [from, to), carrying its LATEST one there. Placeholders,
 // in order: from, to, imported-assessment marker (the latest-in-window
-// subquery), from (the previous-rating subquery), register id.
+// subquery), from, imported-assessment marker (the previous-rating subquery),
+// register id.
 //
 // The window is on risk_assessment.created_at — when the assessment was saved —
 // not reassessment_date, which the Reassess dialog forces to be today or later
@@ -170,7 +171,8 @@ const importedAssessmentMarker = migrationEscalationMarker
 // the risk was raised in.
 //
 // The previous rating is the residual score of the last assessment saved BEFORE
-// the window, falling back to the gross score for a risk first assessed inside
+// the window — or the import marker saved inside it before this assessment (a
+// risk imported and reassessed in the same quarter), falling back to the gross score for a risk first assessed inside
 // it. Ties on created_at break on id so "latest" is deterministic.
 const quarterlyReassessmentsQuery = `
 SELECT r.id, r.risk_code, r.risk_title,
@@ -187,7 +189,9 @@ JOIN risk_assessment la ON la.id = (
 JOIN risk_score ns ON ns.id = la.score_id
 LEFT JOIN risk_score ps ON ps.id = COALESCE((
        SELECT rb.score_id FROM risk_assessment rb
-       WHERE rb.risk_id = r.id AND rb.created_at < ?
+       WHERE rb.risk_id = r.id
+         AND (rb.created_at < ?
+              OR (rb.assessed_by = ? AND rb.created_at < la.created_at))
        ORDER BY rb.created_at DESC, rb.id DESC LIMIT 1), r.gross_score_id)
 JOIN ` + "`user`" + ` ou ON ou.id = r.owner_id
 JOIN ` + "`user`" + ` au ON au.id = r.assigner_id
@@ -196,7 +200,7 @@ WHERE r.source_register_id = ?
 ORDER BY r.risk_code`
 
 func (r *riskReviewRepo) ListQuarterlyReassessments(ctx context.Context, registerID int, from, to string) ([]domain.QuarterlyReassessment, error) {
-	rows, err := r.db.QueryContext(ctx, quarterlyReassessmentsQuery, from, to, importedAssessmentMarker, from, registerID)
+	rows, err := r.db.QueryContext(ctx, quarterlyReassessmentsQuery, from, to, importedAssessmentMarker, from, importedAssessmentMarker, registerID)
 	if err != nil {
 		return nil, fmt.Errorf("risk_review.ListQuarterlyReassessments: %w", err)
 	}

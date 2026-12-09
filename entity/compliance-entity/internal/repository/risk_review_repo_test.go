@@ -170,7 +170,7 @@ func TestListQuarterlyReassessments_ArgsAndNulls(t *testing.T) {
 	}
 	when := time.Date(2026, 11, 3, 10, 0, 0, 0, time.UTC)
 	mock.ExpectQuery(re("FROM risk r")).
-		WithArgs("2026-10-01", "2027-01-01", "risk-sheet-migration", "2026-10-01", 3).
+		WithArgs("2026-10-01", "2027-01-01", "risk-sheet-migration", "2026-10-01", "risk-sheet-migration", 3).
 		WillReturnRows(sqlmock.NewRows(cols).
 			AddRow(11, "2026-ASG-Q1-001", "Open S3", "desc", "impact", 5, "o-uuid", 6, "a-uuid", 8, "m-uuid",
 				when, "2027-03-01", "mitigated", "a@x", 9, "HIGH", 4, "MEDIUM").
@@ -207,8 +207,11 @@ func TestQuarterlyReassessmentsQuery_ExcludesImportedAssessments(t *testing.T) {
 		t.Fatal("the in-window subquery must exclude the import marker")
 	}
 	previous := q[strings.Index(q, "LEFT JOIN risk_score ps"):strings.Index(q, "JOIN `user` ou")]
-	if strings.Contains(previous, "assessed_by") {
-		t.Fatal("the previous-rating subquery must still see imported assessments")
+	// A risk imported and reassessed in the same quarter has its marker INSIDE
+	// the window; the previous rating must still be taken from it, not fall back
+	// to the gross score.
+	if !strings.Contains(previous, "rb.assessed_by = ? AND rb.created_at < la.created_at") {
+		t.Fatal("the previous-rating subquery must still see imported assessments made earlier in the window")
 	}
 	if importedAssessmentMarker != "risk-sheet-migration" {
 		t.Fatalf("marker = %q", importedAssessmentMarker)

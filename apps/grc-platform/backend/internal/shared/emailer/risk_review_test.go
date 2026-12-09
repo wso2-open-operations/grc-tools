@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -140,5 +141,35 @@ func TestSendRiskReviewCompleted_RefusalIsNotUnknown(t *testing.T) {
 	err := c.SendRiskReviewCompleted(context.Background(), []string{"a@x.com"}, reviewInfo(), Attachment{Name: "r.xlsx", ContentType: "x", Data: []byte{1}})
 	if err == nil || errors.Is(err, ErrNoResponse) {
 		t.Fatalf("err = %v, want a refusal that does not wrap ErrNoResponse", err)
+	}
+}
+
+// A connection that was refused never carried the request, so nothing was sent:
+// that is a refusal (the claim is released), not an unknown outcome.
+func TestSendRiskReviewCompleted_ConnectionRefusedIsARefusal(t *testing.T) {
+	c := newTestClient(t, func(http.ResponseWriter, *http.Request) {})
+	// Point the send at a closed port; the token endpoint stays reachable.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.baseURL = "http://" + l.Addr().String()
+	_ = l.Close()
+
+	err = c.SendRiskReviewCompleted(context.Background(), []string{"a@x.com"}, reviewInfo(), Attachment{Name: "r.xlsx", ContentType: "x", Data: []byte{1}})
+	if err == nil || errors.Is(err, ErrNoResponse) {
+		t.Fatalf("err = %v, want a refusal that does not wrap ErrNoResponse", err)
+	}
+}
+
+// A 502/504 means a gateway gave up waiting; the email-service may still finish
+// the send, so the outcome is unknown and the claim must be kept.
+func TestSendRiskReviewCompleted_GatewayTimeoutIsUnknown(t *testing.T) {
+	for _, code := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) })
+		err := c.SendRiskReviewCompleted(context.Background(), []string{"a@x.com"}, reviewInfo(), Attachment{Name: "r.xlsx", ContentType: "x", Data: []byte{1}})
+		if !errors.Is(err, ErrNoResponse) {
+			t.Errorf("status %d: err = %v, want it to wrap ErrNoResponse", code, err)
+		}
 	}
 }

@@ -32,6 +32,7 @@ import (
 	"html/template"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -679,16 +680,11 @@ func (c *Client) deliver(ctx context.Context, kind string, req sendEmailRequest)
 	return lastErr
 }
 
-// sendOnce makes a single POST /send-email attempt. retryable is true only
-// when the request never produced a response at all — a timeout or a
-// connection-level failure, the shape a cold start takes. Anything the service
-// actually answered with is a verdict rather than a hiccup (a 400 for an empty
-// recipient or bad base64, a 401/403 for credentials that aren't subscribed to
-// this API) and would fail identically on a second try, so it is not retried.
 // ErrNoResponse marks a send that never got an answer — a timeout or a
-// connection failure. The email-service may still have accepted and sent it, so
-// the outcome is UNKNOWN, which is different from a refusal (a 4xx/5xx, where
-// nothing was sent). Callers of a one-shot send must treat the two differently.
+// connection failure after the request was written, or a gateway (502/504) that
+// gave up waiting. The email-service may still have accepted and sent it, so the
+// outcome is UNKNOWN, which is different from a refusal (an answer from the
+// service itself, or a failure before anything was sent). Callers of a one-shot send must treat the two differently.
 var ErrNoResponse = errors.New("emailer: no response from the email-service")
 
 // deliverOnce posts one send request with a single attempt and its own timeout.
@@ -705,6 +701,12 @@ func (c *Client) deliverOnce(ctx context.Context, req sendEmailRequest, timeout 
 	return err
 }
 
+// sendOnce makes a single POST /send-email attempt. retryable is true only
+// when the request never produced a response at all — a timeout or a
+// connection-level failure, the shape a cold start takes. Anything the service
+// actually answered with is a verdict rather than a hiccup (a 400 for an empty
+// recipient or bad base64, a 401/403 for credentials that aren't subscribed to
+// this API) and would fail identically on a second try, so it is not retried.
 func (c *Client) sendOnce(ctx context.Context, hc *http.Client, body []byte) (retryable bool, err error) {
 	token, err := c.accessToken(ctx)
 	if err != nil {
@@ -720,6 +722,11 @@ func (c *Client) sendOnce(ctx context.Context, hc *http.Client, body []byte) (re
 
 	resp, err := hc.Do(httpReq)
 	if err != nil {
+		if requestNeverSent(err) {
+			// Nothing left this process, so nothing was sent: a refusal, not an
+			// unknown outcome.
+			return true, fmt.Errorf("emailer: send: %w", err)
+		}
 		return true, fmt.Errorf("emailer: send: %w: %w", ErrNoResponse, err)
 	}
 	defer resp.Body.Close()
@@ -728,12 +735,27 @@ func (c *Client) sendOnce(ctx context.Context, hc *http.Client, body []byte) (re
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		var msg responseMessage
 		_ = json.Unmarshal(raw, &msg)
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout {
+			// A gateway gave up waiting; the upstream may still finish the send.
+			return false, fmt.Errorf("emailer: email-service returned %d: %w", resp.StatusCode, ErrNoResponse)
+		}
 		if msg.Message != "" {
 			return false, fmt.Errorf("emailer: email-service returned %d: %s", resp.StatusCode, msg.Message)
 		}
 		return false, fmt.Errorf("emailer: email-service returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	return false, nil
+}
+
+// requestNeverSent reports a failure before any byte of the request was written
+// (the connection was refused or the host did not resolve).
+func requestNeverSent(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return true
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // ActionRoles returns the roles ev's template will render in its "Who needs to

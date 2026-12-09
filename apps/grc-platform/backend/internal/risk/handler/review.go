@@ -28,6 +28,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/apierror"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/directory"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/response"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/risk/model"
@@ -51,7 +52,7 @@ const reviewEvent emailer.RiskEvent = "REVIEW_COMPLETED"
 // reviewNow is the clock, replaceable in tests.
 var reviewNow = func() time.Time { return time.Now().UTC() }
 
-// reviewSendTimeout bounds the release of a claim after a failed send. The
+// reviewReleaseTimeout bounds the release of a claim after a failed send. The
 // request context may already be cancelled by then (the client gave up), and
 // leaving the claim behind would strand the quarter as completed with no email.
 const reviewReleaseTimeout = 15 * time.Second
@@ -352,7 +353,14 @@ func (d *Deps) handleCompleteReview(w http.ResponseWriter, r *http.Request) {
 		// retry would be told "already completed" by the very user who clicked —
 		// the quarter locked with nobody emailed. So look for a row this user just
 		// made and give it back.
-		d.releaseLostReviewClaim(ctx, registerID, q, by, now)
+		//
+		// A 4xx is a definite refusal: nothing was inserted, and any row found
+		// belongs to another request. Only a transport error or a 5xx can hide a
+		// commit, so only those look for one.
+		var ae *apierror.Error
+		if !errors.As(err, &ae) || ae.StatusCode >= http.StatusInternalServerError {
+			d.releaseLostReviewClaim(ctx, registerID, q, by, reviewNow())
+		}
 		response.MapServiceError(ctx, w, err, response.ErrMsgInternal)
 		return
 	}
@@ -378,7 +386,9 @@ func (d *Deps) handleCompleteReview(w http.ResponseWriter, r *http.Request) {
 		ContentType: reviewreport.ContentType,
 		Data:        file,
 	}
-	if err := d.Email.SendRiskReviewCompleted(ctx, recipients, info, attachment); err != nil {
+	// The claim is taken, so the send must finish even if the browser goes away
+	// (a closed tab cancels ctx). It has its own timeout.
+	if err := d.Email.SendRiskReviewCompleted(context.WithoutCancel(ctx), recipients, info, attachment); err != nil {
 		if errors.Is(err, emailer.ErrNoResponse) {
 			// The email-service never answered, so it may well have sent the
 			// email. Releasing would let a second click mail every recipient again,
@@ -429,7 +439,12 @@ func (d *Deps) releaseLostReviewClaim(parent context.Context, registerID int, q 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), reviewReleaseTimeout)
 	defer cancel()
 	c, err := d.Review.Completion(ctx, registerID, q)
-	if err != nil || c == nil || c.CreatedBy != by || now.Sub(c.CreatedAt.UTC()) > reviewLostClaimWindow || c.CreatedAt.UTC().After(now.Add(reviewLostClaimWindow)) {
+	if err != nil {
+		slog.Error("risk review: the claim call failed and the lookup for a stranded claim failed too; check risk_review_completion by hand",
+			"registerId", registerID, "quarter", q.String(), "user", by, "err", err)
+		return
+	}
+	if c == nil || c.CreatedBy != by || now.Sub(c.CreatedAt.UTC()) > reviewLostClaimWindow || c.CreatedAt.UTC().After(now.Add(reviewLostClaimWindow)) {
 		return
 	}
 	slog.Warn("risk review: the claim call failed but its row exists; releasing it so the review can be retried",
@@ -480,7 +495,34 @@ func (d *Deps) reviewRecipientEmails(ctx context.Context, registerID int, rows [
 	if d.reviewEmails != nil {
 		return d.reviewEmails(ctx, ids), nil
 	}
-	return d.resolveRecipientEmails(ctx, reviewEvent, 0, ids), nil
+	return d.resolveReviewEmails(ctx, ids)
+}
+
+// resolveReviewEmails is resolveRecipientEmails with one difference: a failed
+// user lookup is an error, not a skipped person. The completion is final, so a
+// recipient dropped here is dropped for good. Inactive users and users with no
+// address are still skipped, as for every risk email.
+func (d *Deps) resolveReviewEmails(ctx context.Context, ids []int) ([]string, error) {
+	seen := map[int]bool{}
+	var emails []string
+	for _, id := range ids {
+		if id <= 0 || seen[id] {
+			continue
+		}
+		seen[id] = true
+		u, err := d.Users.GetByID(ctx, id)
+		if err != nil {
+			slog.ErrorContext(ctx, "risk review: recipient lookup failed", "userId", id, "err", err)
+			return nil, fmt.Errorf("look up recipient %d: %w", id, err)
+		}
+		if u == nil || (u.Status != "" && u.Status != "ACTIVE") {
+			continue
+		}
+		if _, email := d.resolvePerson(ctx, u.UUID); email != "" {
+			emails = append(emails, email)
+		}
+	}
+	return emails, nil
 }
 
 // reviewComplianceAdminIDs finds the register's Compliance Admins by

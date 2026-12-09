@@ -28,12 +28,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/apierror"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/directory"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/middleware"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/risk/model"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/emailer"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/grant"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/privilege"
+	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/user"
 )
 
 // ---- fakes ------------------------------------------------------------------
@@ -611,10 +613,10 @@ func TestStatus_OnlyRegistersTheCallerAssigns(t *testing.T) {
 	fixedNow(t, dec8)
 
 	ctx := ctxFor(
-		grant.Grant{RoleName: assignerRole, ScopeType: grant.ScopeRiskTeam, ScopeID: 3, ScopeName: "Asgardeo"},
-		grant.Grant{RoleName: assignerRole, ScopeType: grant.ScopeRiskTeam, ScopeID: 3, ScopeName: "Asgardeo"}, // duplicate grant
-		grant.Grant{RoleName: adminRole, ScopeType: grant.ScopeRiskTeam, ScopeID: 5, ScopeName: "Choreo"},      // not an assigner
-		grant.Grant{RoleName: assignerRole, ScopeType: grant.ScopeGlobal},                                      // global: not "for" a register
+		grant.Grant{RoleName: assignerRole, ScopeType: grant.ScopeRiskTeam, ScopeID: 3, ScopeName: "Asgardeo", ScopeTeamType: grant.TeamBoth},
+		grant.Grant{RoleName: assignerRole, ScopeType: grant.ScopeRiskTeam, ScopeID: 3, ScopeName: "Asgardeo", ScopeTeamType: grant.TeamBoth}, // duplicate grant
+		grant.Grant{RoleName: adminRole, ScopeType: grant.ScopeRiskTeam, ScopeID: 5, ScopeName: "Choreo", ScopeTeamType: grant.TeamBoth},      // not an assigner
+		grant.Grant{RoleName: assignerRole, ScopeType: grant.ScopeGlobal},                                                                     // global: not "for" a register
 	)
 	rec := call(d.handleReviewStatus, http.MethodGet, ctx, "", "", "")
 	var resp reviewStatusResponse
@@ -731,4 +733,79 @@ func TestSlugForFile(t *testing.T) {
 		}
 	}
 	_ = privilege.ViewRisks
+}
+
+// A definite refusal from the entity (a 4xx) inserted nothing, so a row by the
+// same user is another request's live claim and must not be released.
+func TestComplete_RefusedClaimDoesNotReleaseAnotherRequestsClaim(t *testing.T) {
+	live := &model.ReviewCompletion{ID: 12, CreatedBy: "test-caller-uuid", CreatedAt: dec8.Add(-5 * time.Second)}
+	rev := &fakeReview{rows: sampleRows(), claimErr: &apierror.Error{StatusCode: http.StatusConflict, Body: "busy"}, completion: live}
+	_, em := newEmailServer(t)
+	d := reviewDeps(t, rev, em)
+	fixedNow(t, dec8)
+
+	if got := complete(d, assignerOf(regID)).Code; got != http.StatusConflict {
+		t.Fatalf("status %d, want 409", got)
+	}
+	if len(rev.released) != 0 {
+		t.Fatalf("released %v: that row belongs to a request still sending", rev.released)
+	}
+}
+
+// reviewUsers resolves user rows for the recipient tests: a user absent from
+// the map is a failed lookup, one with a status is returned with it.
+type reviewUsers struct {
+	user.Repository
+	byID map[int]string
+}
+
+func (u reviewUsers) GetByID(_ context.Context, id int) (*user.User, error) {
+	status, ok := u.byID[id]
+	if !ok {
+		return nil, errors.New("entity hiccup")
+	}
+	return &user.User{ID: id, UUID: "uuid", Status: status}, nil
+}
+
+// The real recipient path asks for Compliance Admins by RISK_COMPLIANCE_APPROVE
+// (not RISK_VIEW_ALL_RISKS, which the view-only team also holds), scoped to the
+// register, and drops inactive people.
+func TestReviewRecipients_ComplianceAdminsByApprovePrivilege(t *testing.T) {
+	grants := &stubGrants{candidates: []grant.Candidate{{ID: 20}}}
+	d := &Deps{Grants: grants, Users: reviewUsers{byID: map[int]string{5: "ACTIVE", 6: "INACTIVE", 8: "ACTIVE", 20: "ACTIVE"}}}
+
+	if _, err := d.reviewRecipientEmails(context.Background(), regID, sampleRows()); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	if grants.gotPrivilege != privilege.ComplianceApproveRisk {
+		t.Errorf("admins looked up by %q, want %q", grants.gotPrivilege, privilege.ComplianceApproveRisk)
+	}
+	if len(grants.gotTeamIDs) != 1 || grants.gotTeamIDs[0] != regID {
+		t.Errorf("admins looked up in %v, want only register %d", grants.gotTeamIDs, regID)
+	}
+}
+
+// One failed user lookup must fail the whole resolution: the completion cannot
+// be redone, so a recipient dropped here would be dropped for good.
+func TestReviewRecipients_FailedUserLookupIsAnError(t *testing.T) {
+	d := &Deps{Users: reviewUsers{byID: map[int]string{5: "ACTIVE", 8: "ACTIVE"}}} // assigner 6 fails
+	if _, err := d.reviewRecipientEmails(context.Background(), regID, sampleRows()); err == nil {
+		t.Fatal("a failed lookup was swallowed; the recipient would be left out for good")
+	}
+}
+
+func TestComplete_RecipientLookupFailureStopsBeforeClaim(t *testing.T) {
+	rev := &fakeReview{rows: sampleRows(), claimOK: true, claimID: 7}
+	es, em := newEmailServer(t)
+	d := reviewDeps(t, rev, em)
+	d.reviewEmails = nil
+	d.Users = reviewUsers{byID: map[int]string{5: "ACTIVE"}}
+	fixedNow(t, dec8)
+
+	if got := complete(d, assignerOf(regID)).Code; got < 500 {
+		t.Fatalf("status %d, want a 5xx", got)
+	}
+	if rev.claimCalls != 0 || len(es.sends) != 0 {
+		t.Fatalf("claimed %d time(s), %d sends, although a recipient lookup failed", rev.claimCalls, len(es.sends))
+	}
 }

@@ -121,14 +121,16 @@ func TestRegisterScopeIDsForGlobalIsNotIncluded(t *testing.T) {
 func TestHasRoleInAndScopedGrantsForRole(t *testing.T) {
 	const role = "assigner"
 	set := Resolve([]Grant{
-		{RoleName: role, ScopeType: ScopeRiskTeam, ScopeID: 3, ScopeName: "Asgardeo"},
-		{RoleName: "owner", ScopeType: ScopeRiskTeam, ScopeID: 5},
+		{RoleName: role, ScopeType: ScopeRiskTeam, ScopeID: 3, ScopeName: "Asgardeo", ScopeTeamType: TeamBoth},
+		// An ASSIGNMENT-only team (HR) is not a register: it must not count.
+		{RoleName: role, ScopeType: ScopeRiskTeam, ScopeID: 9, ScopeName: "HR", ScopeTeamType: TeamAssignment},
+		{RoleName: "owner", ScopeType: ScopeRiskTeam, ScopeID: 5, ScopeTeamType: TeamBoth},
 		{RoleName: role, ScopeType: ScopeGlobal},
 		// An audit team's id is in a different id space and can equal a register's.
 		{RoleName: role, ScopeType: ScopeAuditTeam, ScopeID: 7},
 	}, fakeResolver{})
 
-	for team, want := range map[int]bool{3: true, 5: false, 7: false, 99: false, 0: false} {
+	for team, want := range map[int]bool{3: true, 5: false, 7: false, 9: false, 99: false, 0: false} {
 		if got := set.HasRoleIn(role, team); got != want {
 			t.Errorf("HasRoleIn(%q, %d) = %v, want %v", role, team, got, want)
 		}
