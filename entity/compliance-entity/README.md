@@ -193,6 +193,10 @@ here).
 | `PATCH` | `/risks/{riskId}/escalations/{escalationId}` | Update escalation |
 | `POST` | `/risks/{riskId}/assessments` | Create reassessment |
 | `GET` | `/risks/{riskId}/assessments` | List reassessment history |
+| `POST` | `/risk/review-completions/claim` | Atomically claim a register's quarterly review completion |
+| `DELETE` | `/risk/review-completions/{id}/claim` | Release a claim whose email failed |
+| `GET` | `/risk/review-completions` | List a register's quarterly review completions |
+| `GET` | `/risk/quarterly-reassessments` | Risks reassessed in a register within a date window |
 | `POST` | `/risks/{riskId}/evidence` | Add risk evidence record |
 | `GET` | `/risks/{riskId}/evidence` | List risk evidence |
 | `DELETE` | `/risk-evidence/{fileId}` | Delete risk evidence file |

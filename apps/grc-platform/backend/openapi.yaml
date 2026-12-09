@@ -4104,6 +4104,100 @@ paths:
           $ref: '#/components/responses/UnprocessableEntity'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /api/v1/risks/quarterly-reviews:
+    get:
+      tags:
+      - Risk Review
+      summary: Get the quarterly review state of every register the caller assigns
+      description: For each register the caller holds the Risk Assigner role on (a GLOBAL grant of the role does not count), returns that register's review state for the current quarter and the previous one. A previous quarter is returned so the UI can offer it while its grace period (14 days after the quarter ends) is open, and report it as missed afterwards. A caller who assigns no register gets an empty list. Answers 404 while RISK_REVIEW_COMPLETION_ENABLED is off.
+      operationId: getQuarterlyReviewStatus
+      responses:
+        '200':
+          description: Review state per register
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuarterlyReviewStatusResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/preview:
+    get:
+      tags:
+      - Risk Review
+      summary: Preview what completing a quarterly review would send
+      description: Returns how many risks were reassessed in the quarter and how many people would be emailed, resolved exactly as the send resolves them, so the confirmation dialog can say what a click does. Only a Risk Assigner of that register may call it. Nothing is recorded or sent. Answers 422, as the completion would, when the quarter's window is closed or the report is too large to send.
+      operationId: previewQuarterlyReview
+      parameters:
+      - $ref: '#/components/parameters/ReviewRegisterId'
+      - $ref: '#/components/parameters/ReviewYear'
+      - $ref: '#/components/parameters/ReviewQuarter'
+      responses:
+        '200':
+          description: Counts for the confirmation dialog
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuarterlyReviewPreview'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/complete:
+    post:
+      tags:
+      - Risk Review
+      summary: Complete a register's quarterly risk review
+      description: Records the quarter as completed and emails an Excel report of every risk reassessed in it (assessments saved within the quarter) to the register's Risk Assigners, Risk Owners and Management Approvers of those risks, and the register's Compliance Admins. Only a Risk Assigner of that register may call it. The quarter can be completed from its first day until 14 days after it ends. One completion is final and cannot be resent - a second call, by anyone, answers 409. If the email-service refuses the send the completion is released and 502 is returned, so the call can be retried. If it never answers, the outcome is unknown (it may have sent), so the completion is KEPT, to avoid mailing every recipient twice, and 502 says so. The send is attempted once, never retried. With email notifications switched off it answers 503 and records nothing, because the review is the email. 422 when the window is closed or not yet open, when nothing was reassessed, or when nobody has a deliverable address. Answers 404 while RISK_REVIEW_COMPLETION_ENABLED is off.
+      operationId: completeQuarterlyReview
+      parameters:
+      - $ref: '#/components/parameters/ReviewRegisterId'
+      - $ref: '#/components/parameters/ReviewYear'
+      - $ref: '#/components/parameters/ReviewQuarter'
+      responses:
+        '200':
+          description: Review completed and emailed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QuarterlyReviewCompleted'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '502':
+          description: The review email was not sent, or the email service did not answer. A refused send releases the completion so the review can be retried; an unanswered send keeps it, because delivery is unknown and a retry would risk emailing everyone twice (the retry returns 409)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          description: Email notifications are switched off, so the review cannot be sent; nothing was recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
   /api/v1/risks/dashboard:
     get:
       tags:
@@ -5194,6 +5288,32 @@ components:
       required: true
       schema:
         type: integer
+    ReviewRegisterId:
+      name: registerId
+      in: path
+      required: true
+      description: Register (risk team) ID.
+      schema:
+        type: integer
+    ReviewYear:
+      name: year
+      in: path
+      required: true
+      description: Year of the reviewed quarter.
+      schema:
+        type: integer
+    ReviewQuarter:
+      name: quarter
+      in: path
+      required: true
+      description: Reviewed calendar quarter (Q1 = Jan-Mar).
+      schema:
+        type: string
+        enum:
+        - Q1
+        - Q2
+        - Q3
+        - Q4
     RiskId:
       name: id
       in: path
@@ -7475,6 +7595,109 @@ components:
       properties:
         rejection_comment:
           type: string
+    QuarterlyReviewStatusResponse:
+      type: object
+      required:
+      - registers
+      properties:
+        registers:
+          type: array
+          items:
+            $ref: '#/components/schemas/QuarterlyReviewRegister'
+    QuarterlyReviewRegister:
+      type: object
+      required:
+      - register_id
+      - register_name
+      - quarters
+      properties:
+        register_id:
+          type: integer
+        register_name:
+          type: string
+        quarters:
+          type: array
+          description: The previous quarter, then the current one.
+          items:
+            $ref: '#/components/schemas/QuarterlyReviewQuarter'
+    QuarterlyReviewQuarter:
+      type: object
+      required:
+      - year
+      - quarter
+      - state
+      - reassessed_count
+      - complete_by
+      properties:
+        year:
+          type: integer
+        quarter:
+          type: string
+          enum:
+          - Q1
+          - Q2
+          - Q3
+          - Q4
+        state:
+          type: string
+          description: 'AVAILABLE: window open, risks reassessed, not completed. BLOCKED: window open but nothing reassessed. COMPLETED: already done (stays so after the window closes). MISSED: window closed without a completion.'
+          enum:
+          - AVAILABLE
+          - BLOCKED
+          - COMPLETED
+          - MISSED
+        reassessed_count:
+          type: integer
+          description: Risks reassessed in the quarter. Only computed while the window is open and the quarter is not completed; 0 otherwise.
+        complete_by:
+          type: string
+          format: date
+          description: Last day the review can be completed.
+        completed_by:
+          type: string
+          description: Display name of who completed it. Present when state is COMPLETED.
+        completed_at:
+          type: string
+          format: date-time
+          description: Present when state is COMPLETED.
+    QuarterlyReviewPreview:
+      type: object
+      required:
+      - reassessed_count
+      - recipient_count
+      - email_enabled
+      properties:
+        reassessed_count:
+          type: integer
+        recipient_count:
+          type: integer
+          description: Deliverable email addresses, de-duplicated; inactive people and people with no address are not counted.
+        email_enabled:
+          type: boolean
+          description: False when email notifications are switched off. The review is an email, so completing it is then refused with 503 and nothing is recorded.
+    QuarterlyReviewCompleted:
+      type: object
+      required:
+      - register_id
+      - year
+      - quarter
+      - reassessed_count
+      - recipient_count
+      - completed_at
+      properties:
+        register_id:
+          type: integer
+        year:
+          type: integer
+        quarter:
+          type: string
+        reassessed_count:
+          type: integer
+        recipient_count:
+          type: integer
+        completed_at:
+          type: string
+          format: date-time
     CreateAssessmentRequest:
       type: object
       required:

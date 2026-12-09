@@ -212,6 +212,9 @@ Every route below requires `MANAGE_USERS` GLOBAL.
 | `POST` | `/api/v1/risks/{id}/close` | Compliance closes |
 | `POST` | `/api/v1/risks/{id}/cancel` | Cancel risk |
 | `POST` | `/api/v1/risks/{id}/assess` | Management assessment |
+| `GET` | `/api/v1/risks/quarterly-reviews` | Quarterly review state of each register the caller assigns |
+| `GET` | `/api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/preview` | Counts for the "Completed the Risk Review" confirmation |
+| `POST` | `/api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/complete` | Complete a quarter's review and email the reassessed-risks report |
 | `GET` | `/api/v1/risks/dashboard` | Risk Hub dashboard |
 | `GET` | `/api/v1/risks/analytics/summary` | Risk analytics summary |
 | `POST` | `/api/v1/risks/{id}/action-plans` | Create action plan |

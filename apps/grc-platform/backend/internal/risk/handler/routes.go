@@ -115,6 +115,17 @@ type Deps struct {
 	// FrontendBaseURL is used to build the risk-detail link inside that
 	// notification email.
 	FrontendBaseURL string
+	// Review backs the quarterly risk review ("Completed the Risk Review for
+	// Qx"): which quarters a register can complete, and the one-shot claim.
+	Review riskservice.ReviewService
+	// ReviewCompletionEnabled gates the three review routes
+	// (RISK_REVIEW_COMPLETION_ENABLED, off by default); when false they answer
+	// 404, as if they did not exist.
+	ReviewCompletionEnabled bool
+	// reviewEmails and reviewPeopleLookup replace the recipient and directory
+	// lookups in tests; nil in production, where the real ones run.
+	reviewEmails       func(ctx context.Context, userIDs []int) []string
+	reviewPeopleLookup func(ctx context.Context, uuids []string) map[string]directory.Person
 	// LeadEscalationEmails gates the escalation email to the Risk Assigner's
 	// and Action Owner's leads (LEAD_ESCALATION_EMAILS_ENABLED). When false,
 	// notifyEscalationLeads is a no-op — but the leads are still resolved and
@@ -248,6 +259,12 @@ func RegisterRoutes(mux routeguard.Router, deps Deps) {
 
 	// Assessment
 	mux.HandleFunc("POST /api/v1/risks/{id}/assess", d.handleAssessRisk)
+
+	// Quarterly risk review. Literal "quarterly-reviews" first segment, so none
+	// of these is ever read as a /risks/{id} route.
+	mux.HandleFunc("GET /api/v1/risks/quarterly-reviews", d.handleReviewStatus)
+	mux.HandleFunc("GET /api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/preview", d.handleReviewPreview)
+	mux.HandleFunc("POST /api/v1/risks/quarterly-reviews/{registerId}/{year}/{quarter}/complete", d.handleCompleteReview)
 
 	// Dashboard — a module-level aggregate view, not a sub-resource of one
 	// risk, so it sits under /api/v1/risks/ (cf. GET /api/v1/audits/dashboard).

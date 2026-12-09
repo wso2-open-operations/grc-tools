@@ -27,10 +27,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -86,6 +88,11 @@ func New(baseURL, from, tokenURL, clientID, clientSecret string, enabled bool) *
 	}
 }
 
+// Enabled reports whether this client actually sends email (the master switch,
+// EMAIL_NOTIFICATIONS_ENABLED). When false every send is a silent no-op, so a
+// caller that tells a user "email sent" needs this to say it truthfully.
+func (c *Client) Enabled() bool { return c != nil && c.enabled }
+
 type tokenResponse struct {
 	AccessToken string `json:"access_token"`
 	ExpiresIn   int    `json:"expires_in"`
@@ -135,11 +142,40 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 // base64-encoded HTML string — the service does no variable substitution of
 // its own, so callers must render the full body before encoding it.
 type sendEmailRequest struct {
-	To       []string `json:"to"`
-	CC       []string `json:"cc,omitempty"`
-	From     string   `json:"from"`
-	Subject  string   `json:"subject"`
-	Template string   `json:"template"`
+	To          []string          `json:"to"`
+	CC          []string          `json:"cc,omitempty"`
+	From        string            `json:"from"`
+	Subject     string            `json:"subject"`
+	Template    string            `json:"template"`
+	Attachments []emailAttachment `json:"attachments,omitempty"`
+}
+
+// Attachment is a file to attach to an email: its name, MIME type and bytes.
+type Attachment struct {
+	Name        string
+	ContentType string
+	Data        []byte
+}
+
+// emailAttachment is the email-service's wire shape for one attachment. Its
+// content is a Ballerina byte[], which binds from a JSON ARRAY OF INTEGERS —
+// [80, 75, 3, 4, ...] — and rejects a base64 string (the service's own tests
+// send an int array on the happy path and expect a 400 for non-integers). That
+// is why this is []int and not []byte: encoding/json would marshal []byte as
+// base64 and every attachment would be refused.
+type emailAttachment struct {
+	ContentName string `json:"contentName"`
+	ContentType string `json:"contentType"`
+	Attachment  []int  `json:"attachment"`
+}
+
+// toWire converts an Attachment to the service's integer-array form.
+func (a Attachment) toWire() emailAttachment {
+	ints := make([]int, len(a.Data))
+	for i, b := range a.Data {
+		ints[i] = int(b)
+	}
+	return emailAttachment{ContentName: a.Name, ContentType: a.ContentType, Attachment: ints}
 }
 
 // responseMessage is the shape of both success and error bodies.
@@ -630,7 +666,7 @@ func (c *Client) deliver(ctx context.Context, kind string, req sendEmailRequest)
 
 	var lastErr error
 	for attempt := 1; attempt <= sendAttempts; attempt++ {
-		retryable, err := c.sendOnce(ctx, b)
+		retryable, err := c.sendOnce(ctx, c.http, b)
 		if err == nil {
 			return nil
 		}
@@ -644,13 +680,34 @@ func (c *Client) deliver(ctx context.Context, kind string, req sendEmailRequest)
 	return lastErr
 }
 
+// ErrNoResponse marks a send that never got an answer — a timeout or a
+// connection failure after the request was written, or a gateway (502/504) that
+// gave up waiting. The email-service may still have accepted and sent it, so the
+// outcome is UNKNOWN, which is different from a refusal (an answer from the
+// service itself, or a failure before anything was sent). Callers of a one-shot send must treat the two differently.
+var ErrNoResponse = errors.New("emailer: no response from the email-service")
+
+// deliverOnce posts one send request with a single attempt and its own timeout.
+// It is for sends that must not be duplicated: the plain deliver retries a
+// timeout, and a timed-out attempt may already have been accepted, so a retry
+// can mail every recipient twice. The timeout is the caller's because an
+// attachment makes the request far larger than the 10s default is sized for.
+func (c *Client) deliverOnce(ctx context.Context, req sendEmailRequest, timeout time.Duration) error {
+	b, err := json.Marshal(req)
+	if err != nil {
+		return fmt.Errorf("emailer: marshal request: %w", err)
+	}
+	_, err = c.sendOnce(ctx, &http.Client{Timeout: timeout}, b)
+	return err
+}
+
 // sendOnce makes a single POST /send-email attempt. retryable is true only
 // when the request never produced a response at all — a timeout or a
 // connection-level failure, the shape a cold start takes. Anything the service
 // actually answered with is a verdict rather than a hiccup (a 400 for an empty
 // recipient or bad base64, a 401/403 for credentials that aren't subscribed to
 // this API) and would fail identically on a second try, so it is not retried.
-func (c *Client) sendOnce(ctx context.Context, body []byte) (retryable bool, err error) {
+func (c *Client) sendOnce(ctx context.Context, hc *http.Client, body []byte) (retryable bool, err error) {
 	token, err := c.accessToken(ctx)
 	if err != nil {
 		return false, fmt.Errorf("emailer: get access token: %w", err)
@@ -663,9 +720,14 @@ func (c *Client) sendOnce(ctx context.Context, body []byte) (retryable bool, err
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+token)
 
-	resp, err := c.http.Do(httpReq)
+	resp, err := hc.Do(httpReq)
 	if err != nil {
-		return true, fmt.Errorf("emailer: send: %w", err)
+		if requestNeverSent(err) {
+			// Nothing left this process, so nothing was sent: a refusal, not an
+			// unknown outcome.
+			return true, fmt.Errorf("emailer: send: %w", err)
+		}
+		return true, fmt.Errorf("emailer: send: %w: %w", ErrNoResponse, err)
 	}
 	defer resp.Body.Close()
 
@@ -673,12 +735,27 @@ func (c *Client) sendOnce(ctx context.Context, body []byte) (retryable bool, err
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
 		var msg responseMessage
 		_ = json.Unmarshal(raw, &msg)
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout {
+			// A gateway gave up waiting; the upstream may still finish the send.
+			return false, fmt.Errorf("emailer: email-service returned %d: %w", resp.StatusCode, ErrNoResponse)
+		}
 		if msg.Message != "" {
 			return false, fmt.Errorf("emailer: email-service returned %d: %s", resp.StatusCode, msg.Message)
 		}
 		return false, fmt.Errorf("emailer: email-service returned %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	return false, nil
+}
+
+// requestNeverSent reports a failure before any byte of the request was written
+// (the connection was refused or the host did not resolve).
+func requestNeverSent(err error) bool {
+	var dns *net.DNSError
+	if errors.As(err, &dns) {
+		return true
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // ActionRoles returns the roles ev's template will render in its "Who needs to

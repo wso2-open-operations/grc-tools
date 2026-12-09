@@ -222,6 +222,23 @@ type RiskReminderService interface {
 	ReleaseRiskReminderClaim(ctx context.Context, id int64) error
 }
 
+// RiskReviewService defines operations behind the quarterly risk review: the
+// completion record (risk_review_completion) and the report's source rows.
+type RiskReviewService interface {
+	// ClaimRiskReviewCompletion is the atomic claim. Claimed=false (with the
+	// existing row in Completion) means the quarter was already completed; not
+	// an error.
+	ClaimRiskReviewCompletion(ctx context.Context, req domain.ClaimRiskReviewCompletionRequest) (domain.ClaimRiskReviewCompletionResponse, error)
+	// ReleaseRiskReviewCompletion deletes a claim whose email failed.
+	ReleaseRiskReviewCompletion(ctx context.Context, id int64) error
+	// ListRiskReviewCompletions returns a register's completions, optionally
+	// narrowed to a year and/or quarter.
+	ListRiskReviewCompletions(ctx context.Context, registerID, year int, quarter string) (domain.ListRiskReviewCompletionsResponse, error)
+	// ListQuarterlyReassessments returns the register's risks assessed in
+	// [from, to), YYYY-MM-DD.
+	ListQuarterlyReassessments(ctx context.Context, registerID int, from, to string) (domain.ListQuarterlyReassessmentsResponse, error)
+}
+
 // AuditTrailService defines operations on audit_trail.
 type AuditTrailService interface {
 	CreateAuditTrail(ctx context.Context, auditID int, req domain.CreateAuditTrailRequest) (domain.AuditTrail, error)

@@ -45,6 +45,10 @@ type Config struct {
 	// escalation). One switch for both modules — it replaces the old
 	// AUDIT_LEAD_ESCALATION_ENABLED. See LeadEscalationEmailsDefault.
 	LeadEscalationEmailsEnabled bool
+	// RiskReviewCompletionEnabled turns on the quarterly risk review button
+	// ("Completed the Risk Review for Qx") and its three routes. See
+	// RiskReviewCompletionDefault.
+	RiskReviewCompletionEnabled bool
 	// AuditReminderCCEnabled copies the compliance admins on the audit
 	// reminder emails to an item's assignee and lead. See AuditReminderCCDefault.
 	AuditReminderCCEnabled bool
@@ -168,6 +172,28 @@ func leadEscalationEmailsEnabled() bool {
 		return false
 	default:
 		return LeadEscalationEmailsDefault
+	}
+}
+
+// RiskReviewCompletionDefault is the built-in setting for the quarterly risk
+// review button. Off by default: completing a review emails a report to many
+// people and cannot be undone, so turning it on is a deliberate per-environment
+// opt-in — and the routes answer 404 until it is.
+//
+// RISK_REVIEW_COMPLETION_ENABLED overrides it with exactly "true" or "false".
+const RiskReviewCompletionDefault = false
+
+// riskReviewCompletionEnabled resolves the override against the default above.
+// Any other value — including unset — leaves the default alone, so a typo can
+// never silently switch the feature on.
+func riskReviewCompletionEnabled() bool {
+	switch os.Getenv("RISK_REVIEW_COMPLETION_ENABLED") {
+	case "true":
+		return true
+	case "false":
+		return false
+	default:
+		return RiskReviewCompletionDefault
 	}
 }
 
@@ -666,6 +692,7 @@ func Load() (Config, error) {
 			Enabled:          emailEnabled,
 		},
 		LeadEscalationEmailsEnabled:   leadEscalationEmailsEnabled(),
+		RiskReviewCompletionEnabled:   riskReviewCompletionEnabled(),
 		AuditReminderCCEnabled:        auditReminderCCEnabled(),
 		AuditReminderDailyEnabled:     auditReminderDailyEnabled(),
 		AuditWorkflowRemindersEnabled: auditWorkflowRemindersEnabled(),

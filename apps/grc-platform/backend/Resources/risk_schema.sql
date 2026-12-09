@@ -575,6 +575,37 @@ CREATE TABLE IF NOT EXISTS risk_reminder (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -----------------------------------------------------------------------------
+-- risk_review_completion
+--
+-- One row per register and quarter once a Risk Assigner has completed that
+-- quarter's risk review ("Completed the Risk Review for Qx"). The insert IS the
+-- claim, as in risk_reminder: the unique key makes exactly one click send the
+-- review email for a register and quarter, however many assigners click or
+-- replicas serve it. A send that then fails deletes its row again so the
+-- assigner can retry.
+--
+-- risk_year + risk_quarter name the quarter REVIEWED, not the quarter it was
+-- completed in: a review may be completed up to 14 days after its quarter
+-- ends, so a row created in January can be for Q4 of the previous year. They
+-- are stored, not derived from created_at.
+--
+-- created_by is the clicking user's UUID; no name or email is stored.
+-- ON DELETE RESTRICT: a register with a completion on record is never
+-- hard-deleted (registers are deactivated, not deleted).
+-- -----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS risk_review_completion (
+  id                 BIGINT       NOT NULL AUTO_INCREMENT,
+  source_register_id INT          NOT NULL,
+  risk_year          INT          NOT NULL,
+  risk_quarter       ENUM('Q1','Q2','Q3','Q4') NOT NULL,
+  created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_by         VARCHAR(255) NOT NULL COMMENT 'UUID (Asgardeo sub claim) of the Risk Assigner who completed the review',
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_risk_review_completion (source_register_id, risk_year, risk_quarter),
+  CONSTRAINT fk_risk_review_completion_register FOREIGN KEY (source_register_id) REFERENCES risk_team(id) ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -----------------------------------------------------------------------------
 -- risk_ai_suggestion
 --
 -- One row per AI suggestion shown to a user, for every feature that shares
