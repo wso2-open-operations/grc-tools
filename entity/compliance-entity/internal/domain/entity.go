@@ -1981,8 +1981,8 @@ type AuditComment struct {
 	IsInternal      bool    `json:"isInternal"`
 	CreatedBy       *string `json:"createdBy"`
 	// CreatedByUserType is the author's user.user_type (INTERNAL | EXTERNAL),
-	// joined from author_id — nil when author_id is NULL (author since
-	// deleted). Lets a caller route CreatedBy through the right identity org,
+	// joined on user.uuid = created_by — nil when no user row has that uuid
+	// (author since deleted). Lets a caller route CreatedBy through the right identity org,
 	// same as OwnerUserType/AuditorUserType on AuditControl.
 	CreatedByUserType *string   `json:"createdByUserType"`
 	CreatedOn         time.Time `json:"createdOn"`

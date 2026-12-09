@@ -66,9 +66,14 @@ const commentSelectCols = `
 	        c.id, c.control_id, c.author_id, c.parent_comment_id, c.content, c.is_internal,
 	        c.created_by, u_author.user_type AS author_user_type, c.created_at, c.updated_at`
 
+// The author is joined on uuid = created_by, not id = author_id: the backend
+// only ever sends createdBy (the uuid), so author_id is NULL on comments and
+// joining through it left author_user_type NULL. An EXTERNAL auditor's uuid
+// was then looked up in the internal identity org, missed, and rendered as a
+// bare uuid. Same join audit_evidence_file uses for its creator.
 const commentFromClause = `
 	 FROM audit_comment c
-	 LEFT JOIN ` + "`user`" + ` u_author ON u_author.id = c.author_id`
+	 LEFT JOIN ` + "`user`" + ` u_author ON u_author.uuid = c.created_by`
 
 func (r *commentRepo) getCommentByID(ctx context.Context, id int) (*domain.AuditComment, error) {
 	return scanAuditComment(r.db.QueryRowContext(ctx,

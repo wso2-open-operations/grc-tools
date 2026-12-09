@@ -5421,6 +5421,14 @@ components:
         createdBy:
           type: string
           nullable: true
+          description: UUID of the comment author.
+        createdByUserType:
+          type: string
+          enum: [INTERNAL, EXTERNAL]
+          nullable: true
+          description: >-
+            The author's user.user_type, joined on user.uuid = createdBy.
+            Null when no user row has that uuid.
         createdOn:
           type: string
           format: date-time
