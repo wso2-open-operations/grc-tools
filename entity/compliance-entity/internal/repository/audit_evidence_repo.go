@@ -223,7 +223,7 @@ func (r *evidenceRepo) GetEvidenceFileByID(ctx context.Context, fileID int) (*do
 func (r *evidenceRepo) getEvidenceFileByID(ctx context.Context, fileID int) (*domain.AuditEvidenceFile, error) {
 	var f domain.AuditEvidenceFile
 	var evidenceID, populationID, controlTeamID, controlAuditorID sql.NullInt64
-	var fileKind, fileType sql.NullString
+	var fileKind, fileType, createdBy sql.NullString
 	var fileSize sql.NullInt64
 	// LEFT JOINed through to the owning control's auditor and team so the GRC
 	// Backend can gate downloads to the assigned auditor, or to a team-scoped
@@ -233,13 +233,13 @@ func (r *evidenceRepo) getEvidenceFileByID(ctx context.Context, fileID int) (*do
 	// needed: audit_control already carries auditor_id directly.
 	err := r.db.QueryRowContext(ctx, `
 		SELECT f.id, f.evidence_id, f.population_id, f.file_kind,
-		       f.file_name, f.file_path, f.file_type, f.file_size, f.created_at,
+		       f.file_name, f.file_path, f.file_type, f.file_size, f.created_by, f.created_at,
 		       c.auditor_id AS control_auditor_id, c.team_id AS control_team_id
 		FROM audit_evidence_file f
 		LEFT JOIN audit_evidence e ON e.id = f.evidence_id
 		LEFT JOIN audit_control  c ON c.id = e.control_id
 		WHERE f.id = ?`,
-		fileID).Scan(&f.ID, &evidenceID, &populationID, &fileKind, &f.FileName, &f.FilePath, &fileType, &fileSize, &f.CreatedOn, &controlAuditorID, &controlTeamID)
+		fileID).Scan(&f.ID, &evidenceID, &populationID, &fileKind, &f.FileName, &f.FilePath, &fileType, &fileSize, &createdBy, &f.CreatedOn, &controlAuditorID, &controlTeamID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, &apierror.NotFoundError{Msg: fmt.Sprintf("evidence file %d not found", fileID)}
 	}
@@ -262,6 +262,9 @@ func (r *evidenceRepo) getEvidenceFileByID(ctx context.Context, fileID int) (*do
 	}
 	if fileSize.Valid {
 		f.FileSize = &fileSize.Int64
+	}
+	if createdBy.Valid {
+		f.CreatedBy = &createdBy.String
 	}
 	if controlAuditorID.Valid {
 		v := int(controlAuditorID.Int64)

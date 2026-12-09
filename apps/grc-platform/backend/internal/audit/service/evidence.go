@@ -129,8 +129,8 @@ type EvidenceService interface {
 	// file must belong to the control's latest round — earlier rounds are
 	// read-only (409), even for an admin. A file outside this control's rounds
 	// is reported as not found. The blob in Azure is not deleted — only the DB
-	// record is removed.
-	DeleteFile(ctx context.Context, auditID, controlID, fileID int, actor string, isAdmin bool) error
+	// record is removed. Returns the deleted file's name for the audit trail.
+	DeleteFile(ctx context.Context, auditID, controlID, fileID int, actor string, isAdmin bool) (string, error)
 
 	// DeleteRound removes a whole fileless (attestation-only) evidence round —
 	// the "Completed without files" case, which has no per-file delete to fall
@@ -527,37 +527,50 @@ func errEvidenceRoundReadOnly() error {
 	}
 }
 
-func (s *evidenceService) DeleteFile(ctx context.Context, auditID, controlID, fileID int, actor string, isAdmin bool) error {
+func (s *evidenceService) DeleteFile(ctx context.Context, auditID, controlID, fileID int, actor string, isAdmin bool) (string, error) {
 	f, err := s.repo.GetFileByID(ctx, fileID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if f == nil {
-		return &apierror.Error{StatusCode: http.StatusNotFound, Body: "file not found"}
+		return "", &apierror.Error{StatusCode: http.StatusNotFound, Body: "file not found"}
 	}
 	rounds, err := s.repo.ListByControl(ctx, auditID, controlID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	inControl := false
+	// The uploader comes from the control's own round listing, not from f:
+	// older entity builds leave CreatedBy empty on the single-file read, which
+	// would reject every non-admin, uploader included. The listing also proves
+	// the file belongs to this control, so it stays the source either way.
+	var listed *model.AuditEvidenceFile
 	for _, r := range rounds {
-		if r.ID == f.EvidenceID {
-			inControl = true
-			break
+		if r.ID != f.EvidenceID {
+			continue
 		}
+		for _, rf := range r.Files {
+			if rf.ID == fileID {
+				listed = rf
+				break
+			}
+		}
+		break
 	}
 	// The route names the control, so a file from another control's round is
 	// not found here rather than deletable through this control's URL.
-	if !inControl {
-		return &apierror.Error{StatusCode: http.StatusNotFound, Body: "file not found"}
+	if listed == nil {
+		return "", &apierror.Error{StatusCode: http.StatusNotFound, Body: "file not found"}
 	}
-	if !isAdmin && f.CreatedBy != actor {
-		return &apierror.Error{StatusCode: http.StatusForbidden, Body: "forbidden"}
+	if !isAdmin && (listed.CreatedBy == "" || listed.CreatedBy != actor) {
+		return "", &apierror.Error{StatusCode: http.StatusForbidden, Body: "forbidden"}
 	}
 	if f.EvidenceID != latestEvidenceRoundID(rounds) {
-		return errEvidenceRoundReadOnly()
+		return "", errEvidenceRoundReadOnly()
 	}
-	return s.repo.DeleteFile(ctx, fileID)
+	if err := s.repo.DeleteFile(ctx, fileID); err != nil {
+		return "", err
+	}
+	return listed.FileName, nil
 }
 
 func (s *evidenceService) DeleteRound(ctx context.Context, auditID, controlID, evidenceID int, actor string, isAdmin bool) error {

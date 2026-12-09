@@ -50,8 +50,18 @@ func (s *stubEvidenceRepo) DeleteEvidence(_ context.Context, id int) error {
 	s.deletedRounds = append(s.deletedRounds, id)
 	return nil
 }
+
+// GetFileByID mirrors an entity that does not return CreatedBy on the single-file
+// read (older entity builds): the uploader is then only known from the round
+// list, and DeleteFile must keep working against that.
 func (s *stubEvidenceRepo) GetFileByID(_ context.Context, id int) (*model.AuditEvidenceFile, error) {
-	return s.files[id], nil
+	f, ok := s.files[id]
+	if !ok {
+		return nil, nil
+	}
+	cp := *f
+	cp.CreatedBy = ""
+	return &cp, nil
 }
 func (s *stubEvidenceRepo) DeleteFile(_ context.Context, id int) error {
 	s.deletedFiles = append(s.deletedFiles, id)
@@ -65,7 +75,7 @@ func (s *stubEvidenceRepo) EvidenceAuditorID(context.Context, int) (*int, *int, 
 func round(id int, status string, fileIDs ...int) *model.AuditEvidence {
 	files := make([]*model.AuditEvidenceFile, 0, len(fileIDs))
 	for _, fid := range fileIDs {
-		files = append(files, &model.AuditEvidenceFile{ID: fid, FileName: "evidence.pdf"})
+		files = append(files, &model.AuditEvidenceFile{ID: fid, EvidenceID: id, FileName: "evidence.pdf", CreatedBy: "alice"})
 	}
 	return &model.AuditEvidence{ID: id, Status: status, Files: files}
 }
@@ -154,12 +164,19 @@ func deleteStub() *stubEvidenceRepo {
 			round(1, "COMPLIANCE_REJECTED", 10),
 		},
 		files: map[int]*model.AuditEvidenceFile{
-			30: {ID: 30, EvidenceID: 3, CreatedBy: "alice"},
-			20: {ID: 20, EvidenceID: 2, CreatedBy: "alice"},
-			10: {ID: 10, EvidenceID: 1, CreatedBy: "alice"},
-			99: {ID: 99, EvidenceID: 77, CreatedBy: "alice"},
+			30: {ID: 30, EvidenceID: 3},
+			20: {ID: 20, EvidenceID: 2},
+			10: {ID: 10, EvidenceID: 1},
+			99: {ID: 99, EvidenceID: 77},
 		},
 	}
+}
+
+// wantDeleteStatus calls DeleteFile and asserts it fails with the given status.
+func wantDeleteStatus(t *testing.T, svc EvidenceService, auditID, controlID, fileID int, actor string, isAdmin bool, want int) {
+	t.Helper()
+	_, err := svc.DeleteFile(context.Background(), auditID, controlID, fileID, actor, isAdmin)
+	wantAPIStatus(t, err, want)
 }
 
 func wantAPIStatus(t *testing.T, err error, want int) {
@@ -177,7 +194,7 @@ func TestDeleteFileRejectsEarlierRounds(t *testing.T) {
 		repo := deleteStub()
 		svc := NewEvidenceService(repo, nil, nil, nil)
 
-		err := svc.DeleteFile(context.Background(), 1, 2, 20, "alice", isAdmin)
+		_, err := svc.DeleteFile(context.Background(), 1, 2, 20, "alice", isAdmin)
 		wantAPIStatus(t, err, http.StatusConflict)
 		if len(repo.deletedFiles) != 0 {
 			t.Errorf("admin=%v: file was deleted from an earlier round: %v", isAdmin, repo.deletedFiles)
@@ -189,7 +206,7 @@ func TestDeleteFileAllowsLatestRound(t *testing.T) {
 	repo := deleteStub()
 	svc := NewEvidenceService(repo, nil, nil, nil)
 
-	if err := svc.DeleteFile(context.Background(), 1, 2, 30, "alice", false); err != nil {
+	if _, err := svc.DeleteFile(context.Background(), 1, 2, 30, "alice", false); err != nil {
 		t.Fatalf("DeleteFile: %v", err)
 	}
 	if len(repo.deletedFiles) != 1 || repo.deletedFiles[0] != 30 {
@@ -207,7 +224,7 @@ func TestDeleteFileEmptyLatestRoundStillSupersedesEarlier(t *testing.T) {
 	}
 	svc := NewEvidenceService(repo, nil, nil, nil)
 
-	wantAPIStatus(t, svc.DeleteFile(context.Background(), 1, 2, 20, "alice", false), http.StatusConflict)
+	wantDeleteStatus(t, svc, 1, 2, 20, "alice", false, http.StatusConflict)
 }
 
 // The route names the control, so a file from another control's round is not
@@ -216,7 +233,7 @@ func TestDeleteFileOutsideControlIsNotFound(t *testing.T) {
 	repo := deleteStub()
 	svc := NewEvidenceService(repo, nil, nil, nil)
 
-	wantAPIStatus(t, svc.DeleteFile(context.Background(), 1, 2, 99, "alice", true), http.StatusNotFound)
+	wantDeleteStatus(t, svc, 1, 2, 99, "alice", true, http.StatusNotFound)
 	if len(repo.deletedFiles) != 0 {
 		t.Errorf("deleted %v, want nothing", repo.deletedFiles)
 	}
@@ -228,8 +245,8 @@ func TestDeleteFileOwnershipStillApplies(t *testing.T) {
 	repo := deleteStub()
 	svc := NewEvidenceService(repo, nil, nil, nil)
 
-	wantAPIStatus(t, svc.DeleteFile(context.Background(), 1, 2, 30, "bob", false), http.StatusForbidden)
-	if err := svc.DeleteFile(context.Background(), 1, 2, 30, "bob", true); err != nil {
+	wantDeleteStatus(t, svc, 1, 2, 30, "bob", false, http.StatusForbidden)
+	if _, err := svc.DeleteFile(context.Background(), 1, 2, 30, "bob", true); err != nil {
 		t.Fatalf("admin DeleteFile: %v", err)
 	}
 }
@@ -250,5 +267,50 @@ func TestDeleteRoundOnlyLatest(t *testing.T) {
 	}
 	if len(repo.deletedRounds) != 1 || repo.deletedRounds[0] != 3 {
 		t.Errorf("deleted %v, want [3]", repo.deletedRounds)
+	}
+}
+
+// "Add Files" appends to an open round, so a round's creator is not
+// necessarily the uploader of each file in it. Ownership is per file: alice
+// uploaded file 30 into bob's round, so alice may delete it and bob may not.
+func TestDeleteFileOwnershipIsPerFileNotPerRound(t *testing.T) {
+	repo := deleteStub()
+	repo.rounds[0].CreatedBy = "bob"
+	repo.rounds[0].Files[0].CreatedBy = "alice"
+	svc := NewEvidenceService(repo, nil, nil, nil)
+
+	wantDeleteStatus(t, svc, 1, 2, 30, "bob", false, http.StatusForbidden)
+	if len(repo.deletedFiles) != 0 {
+		t.Fatalf("round creator deleted another user's file: %v", repo.deletedFiles)
+	}
+	name, err := svc.DeleteFile(context.Background(), 1, 2, 30, "alice", false)
+	if err != nil {
+		t.Fatalf("uploader DeleteFile: %v", err)
+	}
+	if name != "evidence.pdf" {
+		t.Errorf("returned name %q, want the deleted file's name", name)
+	}
+	if len(repo.deletedFiles) != 1 || repo.deletedFiles[0] != 30 {
+		t.Errorf("deleted %v, want [30]", repo.deletedFiles)
+	}
+}
+
+// A file with no recorded uploader is admin-only, never open to everyone — but
+// an admin must still be able to remove it.
+func TestDeleteFileWithoutUploaderIsAdminOnly(t *testing.T) {
+	repo := deleteStub()
+	repo.rounds[0].Files[0].CreatedBy = ""
+	svc := NewEvidenceService(repo, nil, nil, nil)
+
+	wantDeleteStatus(t, svc, 1, 2, 30, "", false, http.StatusForbidden)
+	wantDeleteStatus(t, svc, 1, 2, 30, "alice", false, http.StatusForbidden)
+	if len(repo.deletedFiles) != 0 {
+		t.Fatalf("non-admin deleted %v", repo.deletedFiles)
+	}
+	if _, err := svc.DeleteFile(context.Background(), 1, 2, 30, "bob", true); err != nil {
+		t.Fatalf("admin DeleteFile: %v", err)
+	}
+	if len(repo.deletedFiles) != 1 || repo.deletedFiles[0] != 30 {
+		t.Errorf("deleted %v, want [30]", repo.deletedFiles)
 	}
 }
