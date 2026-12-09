@@ -48,7 +48,9 @@ const (
 	ViewAllRisks = "RISK_VIEW_ALL_RISKS"
 
 	// CreateRisk gates registering a new risk (POST /risks) — creation and
-	// initial submission into the approval workflow happen in one step.
+	// initial submission into the approval workflow happen in one step. It also
+	// lets its holder export risks as CSV (GET /risks/export), limited to the
+	// registers where they hold it, so grant it only to roles meant to export.
 	CreateRisk = "RISK_CREATE"
 
 	// UpdateRisk gates editing an existing risk (PUT /risks/{id}).

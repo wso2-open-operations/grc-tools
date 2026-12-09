@@ -178,13 +178,13 @@ func TestHandleExportRisks_TeamScoped(t *testing.T) {
 	}
 }
 
-// TestHandleExportRisks_OnlyComplianceMayExport: every other caller is refused
-// before anything is queried or written — including callers the list serves,
-// such as an Action Owner holding no grants at all.
-func TestHandleExportRisks_OnlyComplianceMayExport(t *testing.T) {
+// TestHandleExportRisks_OnlyComplianceAndAssignersMayExport: every other caller
+// is refused before anything is queried or written — including callers the list
+// serves, such as an Action Owner holding no grants at all. Compliance
+// (RISK_VIEW_ALL_RISKS) and Risk Assigners (RISK_CREATE) are allowed.
+func TestHandleExportRisks_OnlyComplianceAndAssignersMayExport(t *testing.T) {
 	for name, ctx := range map[string]context.Context{
 		"risk owner":       contextForRealGrants(t, ownerGrantOn(asgardeo)),
-		"risk assigner":    contextForGrants(t, map[string]bool{privilege.ViewRisks: true, privilege.CreateRisk: true, privilege.UpdateRisk: true}, nil),
 		"management":       contextForGrants(t, map[string]bool{privilege.ManagementApproveRisk: true}, nil),
 		"action owner":     contextForGrants(t, nil, nil), // no grants at all
 		"audit-only":       contextForRealGrants(t, auditGrantOn(3)),
@@ -207,6 +207,59 @@ func TestHandleExportRisks_OnlyComplianceMayExport(t *testing.T) {
 				t.Errorf("service queried %d times for a refused caller", len(risk.calls))
 			}
 		})
+	}
+}
+
+// TestHandleExportRisks_AssignerMayExport: a Risk Assigner holding RISK_CREATE
+// globally passes the gate and is served through the list's scoping.
+func TestHandleExportRisks_AssignerMayExport(t *testing.T) {
+	ctx := contextForGrants(t, map[string]bool{privilege.ViewRisks: true, privilege.CreateRisk: true, privilege.UpdateRisk: true}, nil)
+	risk := &pagedRiskSvc{items: makeItems(3)}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/risks/export", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+
+	exportDeps(risk).handleExportRisks(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+}
+
+// TestHandleExportRisks_RegisterScopedAssignerMayExport: a Risk Assigner whose
+// grant is scoped to one register (no global RISK_VIEW_RISKS) passes the gate
+// through RISK_CREATE and is scoped to the risks raised in that register, on
+// every page. Nothing routed in from elsewhere, and no escalation-lead widening.
+func TestHandleExportRisks_RegisterScopedAssignerMayExport(t *testing.T) {
+	assigner := grant.Grant{
+		RoleName:      "risk-assigner",
+		ScopeType:     grant.ScopeRiskTeam,
+		ScopeID:       asgardeo,
+		ScopeBasis:    "SOURCE_REGISTER",
+		ScopeTeamType: grant.TeamSourceRegister,
+	}
+	risk := &pagedRiskSvc{items: makeItems(250)}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/risks/export", nil).
+		WithContext(contextForRealGrants(t, assigner))
+	rec := httptest.NewRecorder()
+
+	exportDeps(risk).handleExportRisks(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(risk.calls) != 2 {
+		t.Fatalf("List called %d times, want 2", len(risk.calls))
+	}
+	for i, f := range risk.calls {
+		if !containsInt(f.ScopeSourceRegisterIDs, asgardeo) {
+			t.Errorf("call %d ScopeSourceRegisterIDs = %v, want to contain %d", i, f.ScopeSourceRegisterIDs, asgardeo)
+		}
+		if len(f.ScopeAssignmentTeamIDs) != 0 {
+			t.Errorf("call %d ScopeAssignmentTeamIDs = %v, want none", i, f.ScopeAssignmentTeamIDs)
+		}
+		if f.EscalationLeadUUID != "" {
+			t.Errorf("call %d EscalationLeadUUID = %q, want empty", i, f.EscalationLeadUUID)
+		}
 	}
 }
 
@@ -345,5 +398,78 @@ func TestHandleExportRisks_BlockPerTemplate(t *testing.T) {
 	}
 	if rows[0][1] != "Risk Description/Title" || rows[1][0] != "S-1" || rows[2][1] != "Risk Title" || rows[3][0] != "M-1" {
 		t.Errorf("unexpected layout: %v", rows)
+	}
+}
+
+func assignerGrantOn(registerID int) grant.Grant {
+	return grant.Grant{
+		RoleName:      "risk-assigner",
+		ScopeType:     grant.ScopeRiskTeam,
+		ScopeID:       registerID,
+		ScopeBasis:    "SOURCE_REGISTER",
+		ScopeTeamType: grant.TeamSourceRegister,
+	}
+}
+
+// TestHandleExportRisks_AssignerWithBroaderViewGrants: holding RISK_CREATE on
+// one register must not widen the export to whatever else the caller can see.
+// The gate passes through RISK_CREATE alone, so the rows are limited to the
+// registers where it is held, even though buildListFilter would otherwise
+// leave a GLOBAL viewer unscoped or admit a risk owner's team.
+func TestHandleExportRisks_AssignerWithBroaderViewGrants(t *testing.T) {
+	globalViewer := grant.Grant{RoleName: "risk-viewer", ScopeType: grant.ScopeGlobal}
+	for name, grants := range map[string][]grant.Grant{
+		"global viewer plus assigner on one register": {globalViewer, assignerGrantOn(asgardeo)},
+		"risk owner on another team plus assigner":    {ownerGrantOn(choreo), assignerGrantOn(asgardeo)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			risk := &pagedRiskSvc{items: makeItems(3)}
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/risks/export", nil).
+				WithContext(contextForRealGrants(t, grants...))
+			rec := httptest.NewRecorder()
+
+			exportDeps(risk).handleExportRisks(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200", rec.Code)
+			}
+			if len(risk.calls) == 0 {
+				t.Fatal("service never queried")
+			}
+			for i, f := range risk.calls {
+				if len(f.ScopeSourceRegisterIDs) != 1 || f.ScopeSourceRegisterIDs[0] != asgardeo {
+					t.Errorf("call %d ScopeSourceRegisterIDs = %v, want [%d] only", i, f.ScopeSourceRegisterIDs, asgardeo)
+				}
+				if len(f.ScopeAssignmentTeamIDs) != 0 || f.EscalationLeadUUID != "" {
+					t.Errorf("call %d widened: assignment=%v escalationLead=%q", i, f.ScopeAssignmentTeamIDs, f.EscalationLeadUUID)
+				}
+			}
+		})
+	}
+}
+
+// TestHandleExportRisks_AssignerGrantOnNonRegisterTeam: RISK_CREATE held only
+// on an ASSIGNMENT-only team (not a register) leaves nothing to export, so the
+// file is header-only and the service is never queried — even with a GLOBAL
+// viewer grant that would otherwise be unscoped.
+func TestHandleExportRisks_AssignerGrantOnNonRegisterTeam(t *testing.T) {
+	assigner := assignerGrantOn(asgardeo)
+	assigner.ScopeTeamType = grant.TeamAssignment
+	globalViewer := grant.Grant{RoleName: "risk-viewer", ScopeType: grant.ScopeGlobal}
+	risk := &pagedRiskSvc{items: makeItems(3)}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/risks/export", nil).
+		WithContext(contextForRealGrants(t, globalViewer, assigner))
+	rec := httptest.NewRecorder()
+
+	exportDeps(risk).handleExportRisks(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if len(risk.calls) != 0 {
+		t.Errorf("service queried %d times, want 0", len(risk.calls))
+	}
+	if rows := parseExport(t, rec); len(rows) != 1 {
+		t.Errorf("rows = %d, want header only", len(rows))
 	}
 }
