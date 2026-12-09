@@ -68,11 +68,18 @@ func trailFileNames(evidence *model.AuditEvidence) []string {
 // and swallowed — they never affect the submission the user just made. fileNames
 // is nil for calls that have nothing file-shaped to attach (population/sample).
 func recordEvidenceTrail(ctx context.Context, trailSvc service.TrailService, auditID, controlID, evidenceID int, actor, via, issuer string, fileNames []string) {
+	recordEvidenceTrailAction(ctx, trailSvc, auditID, controlID, evidenceID, "UPLOADED", actor, via, issuer, fileNames)
+}
+
+// recordEvidenceTrailAction is recordEvidenceTrail for an explicit action. Delete
+// routes record DELETED: it is already in the audit_trail enum, so no schema
+// change is needed, and the file names ride along in details like UPLOADED's.
+func recordEvidenceTrailAction(ctx context.Context, trailSvc service.TrailService, auditID, controlID, evidenceID int, action, actor, via, issuer string, fileNames []string) {
 	if trailSvc == nil {
 		return
 	}
-	if err := trailSvc.RecordEvidenceAction(ctx, auditID, controlID, evidenceID, "UPLOADED", actor, via, issuer, fileNames); err != nil {
-		slog.WarnContext(ctx, "audit-trail attribution failed", "controlId", controlID, "via", via, "err", err)
+	if err := trailSvc.RecordEvidenceAction(ctx, auditID, controlID, evidenceID, action, actor, via, issuer, fileNames); err != nil {
+		slog.WarnContext(ctx, "audit-trail attribution failed", "controlId", controlID, "action", action, "via", via, "err", err)
 	}
 }
 
@@ -637,6 +644,18 @@ var teamEditableControlStatuses = map[string]bool{
 	"SUBMITTED_SAMPLE":            true,
 }
 
+// isControlAdmin reports whether the caller holds ManageControls for this
+// control's own team. It must be the scoped check: the unscoped HasPrivilege
+// is true for a grant on any team, which would let a team-A manager bypass the
+// uploader and status rules on team B's controls.
+func isControlAdmin(r *http.Request, control *model.AuditControl) bool {
+	teamID := 0
+	if control.TeamID != nil {
+		teamID = *control.TeamID
+	}
+	return auth.HasPrivilegeIn(r.Context(), privilege.ManageControls, teamID)
+}
+
 // requireEditableEvidenceControl loads the control, rejects with 409 if it is
 // COMPLETE (nobody may edit evidence past that point, not even
 // ManageControls — see requireControlNotComplete), and otherwise requires the
@@ -647,7 +666,7 @@ func (h *evidenceHandler) requireEditableEvidenceControl(w http.ResponseWriter, 
 	if control == nil {
 		return nil
 	}
-	if auth.HasPrivilege(r.Context(), privilege.ManageControls) {
+	if isControlAdmin(r, control) {
 		return control
 	}
 	if !teamEditableControlStatuses[control.Status] {
@@ -683,10 +702,11 @@ func (h *evidenceHandler) deleteControlEvidenceFile(w http.ResponseWriter, r *ht
 	if !h.requireAssignment(w, r, auditID, controlID) {
 		return
 	}
-	if h.requireEditableEvidenceControl(w, r, auditID, controlID) == nil {
+	control := h.requireEditableEvidenceControl(w, r, auditID, controlID)
+	if control == nil {
 		return
 	}
-	if !h.deleteFile(w, r, auditID, controlID, fileID) {
+	if !h.deleteFile(w, r, auditID, controlID, fileID, isControlAdmin(r, control)) {
 		return
 	}
 
@@ -725,15 +745,18 @@ func (h *evidenceHandler) deleteEvidenceRound(w http.ResponseWriter, r *http.Req
 	if !h.requireAssignment(w, r, auditID, controlID) {
 		return
 	}
-	if h.requireEditableEvidenceControl(w, r, auditID, controlID) == nil {
+	control := h.requireEditableEvidenceControl(w, r, auditID, controlID)
+	if control == nil {
 		return
 	}
-	actor := auth.FromContext(r.Context()).Subject
-	isAdmin := auth.HasPrivilege(r.Context(), privilege.ManageControls)
-	if err := h.svc.DeleteRound(r.Context(), auditID, controlID, evidenceID, actor, isAdmin); err != nil {
+	user := auth.FromContext(r.Context())
+	if err := h.svc.DeleteRound(r.Context(), auditID, controlID, evidenceID, user.Subject, isControlAdmin(r, control)); err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}
+	// evidence_id is omitted: the round is already gone and the column is a
+	// foreign key, so naming it would fail the insert.
+	recordEvidenceTrailAction(r.Context(), h.trailSvc, auditID, controlID, 0, "DELETED", user.Subject, channelWebApp, user.Issuer, nil)
 
 	status, err := h.reconcileAfterDelete(r.Context(), auditID, controlID)
 	if err != nil {
@@ -745,13 +768,16 @@ func (h *evidenceHandler) deleteEvidenceRound(w http.ResponseWriter, r *http.Req
 
 // deleteFile performs the authorization-checked delete shared by both delete
 // routes. It writes the error response and returns false on failure.
-func (h *evidenceHandler) deleteFile(w http.ResponseWriter, r *http.Request, auditID, controlID, fileID int) bool {
-	actor := auth.FromContext(r.Context()).Subject
-	isAdmin := auth.HasPrivilege(r.Context(), privilege.ManageControls)
-	if err := h.svc.DeleteFile(r.Context(), auditID, controlID, fileID, actor, isAdmin); err != nil {
+func (h *evidenceHandler) deleteFile(w http.ResponseWriter, r *http.Request, auditID, controlID, fileID int, isAdmin bool) bool {
+	user := auth.FromContext(r.Context())
+	fileName, err := h.svc.DeleteFile(r.Context(), auditID, controlID, fileID, user.Subject, isAdmin)
+	if err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return false
 	}
+	// The row is hard-deleted, so the trail is the only record of who removed
+	// which file.
+	recordEvidenceTrailAction(r.Context(), h.trailSvc, auditID, controlID, 0, "DELETED", user.Subject, channelWebApp, user.Issuer, []string{fileName})
 	return true
 }
 

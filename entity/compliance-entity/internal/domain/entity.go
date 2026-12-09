@@ -1076,8 +1076,8 @@ type AuditEvidenceFile struct {
 	// team member for a POPULATION or evidence file, the auditor for a SAMPLE
 	// one. Populated by the file list reads (ListPopulationFiles /
 	// ListEvidenceFiles) and GetPopulationFileByID, which is where the GRC
-	// Backend needs it to name the uploader; GetEvidenceFileByID (download
-	// authorization only) leaves it nil.
+	// Backend needs it to name the uploader; GetEvidenceFileByID fills it too,
+	// so a caller can authorize against the uploader without a list read.
 	CreatedBy *string `json:"createdBy"`
 	// CreatedByUserType is CreatedBy's user.user_type (INTERNAL | EXTERNAL), nil
 	// when the uuid has no `user` row (never registered, or since deleted). Lets
