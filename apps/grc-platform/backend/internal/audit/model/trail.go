@@ -55,8 +55,9 @@ type AuditTrailEntry struct {
 type TrailOnBehalfOf struct {
 	UserID int    `json:"userId"`
 	Name   string `json:"name"`
-	// UUID is the auditor's directory id, kept off the wire — it only keys the
-	// name lookup.
+	// UUID is the auditor's directory id. It only keys the name lookup and is
+	// omitted from this object; the same value is still present in the entry's
+	// details JSON (onBehalfOfUuid), which is passed through verbatim.
 	UUID string `json:"-"`
 }
 

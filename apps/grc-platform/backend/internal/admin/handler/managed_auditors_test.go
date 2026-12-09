@@ -123,9 +123,20 @@ func TestSetManagedAuditors_EmptyAndBadID(t *testing.T) {
 	g := &managedGrants{}
 	d := &Deps{Grants: g, Users: noUsers{}}
 	rec := httptest.NewRecorder()
-	d.handleSetManagedAuditors(rec, adminReq(http.MethodPut, `{}`, true))
+	d.handleSetManagedAuditors(rec, adminReq(http.MethodPut, `{"auditorIds":[]}`, true))
 	if rec.Code != http.StatusOK || g.setIDs == nil || len(g.setIDs) != 0 {
 		t.Errorf("empty set: status = %d ids = %#v, want 200 and an empty non-nil slice", rec.Code, g.setIDs)
+	}
+
+	// A missing, null or misspelt key must not be read as "clear the set".
+	for _, body := range []string{`{}`, `{"auditorIds":null}`, `{"auditor_ids":[4,5]}`} {
+		g2 := &managedGrants{}
+		d2 := &Deps{Grants: g2, Users: noUsers{}}
+		rec := httptest.NewRecorder()
+		d2.handleSetManagedAuditors(rec, adminReq(http.MethodPut, body, true))
+		if rec.Code != http.StatusBadRequest || g2.setID != 0 {
+			t.Errorf("body %s: status = %d, set called = %v, want 400 and no write", body, rec.Code, g2.setID != 0)
+		}
 	}
 
 	r := adminReq(http.MethodPut, `{}`, true)

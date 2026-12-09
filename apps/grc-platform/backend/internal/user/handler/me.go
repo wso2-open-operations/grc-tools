@@ -71,6 +71,13 @@ func handleGetMyProfile(hrClient *hrentity.Client, users userentity.Repository) 
 
 		emp, err := hrClient.GetEmployeeByEmail(r.Context(), userInfo.Email)
 		if err != nil {
+			// The managed set comes from the token context, not HR. Don't let an
+			// HR outage hide it from an External Auditor Admin's UI; name and
+			// photo are simply left empty.
+			if len(resp.ManagedAuditorUUIDs) > 0 {
+				response.WriteJSONValue(w, http.StatusOK, resp)
+				return
+			}
 			response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 			return
 		}

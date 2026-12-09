@@ -260,3 +260,25 @@ func TestGrantsForUserUUID_ManagedAuditors(t *testing.T) {
 		}
 	})
 }
+
+// A stored member that has since drifted out of the rules (here: user 15 has no
+// auditor role, 16 became an admin) must not make a resend of the list fail,
+// while a new member that breaks the rules is still rejected.
+func TestSetManagedAuditors_StoredMembersAreTolerated(t *testing.T) {
+	repo := newFakeGrantRepo()
+	repo.managed = []domain.ManagedAuditor{{ID: 15}, {ID: 16}}
+	svc := NewGrantService(repo)
+
+	if _, err := svc.SetManagedAuditors(context.Background(), adminUserID,
+		domain.SetManagedAuditorsRequest{AuditorIDs: []int{15, 16, 11}, UpdatedBy: "u"}); err != nil {
+		t.Fatalf("resending stored members plus a valid new one: %v", err)
+	}
+
+	repo = newFakeGrantRepo()
+	repo.managed = []domain.ManagedAuditor{{ID: 15}}
+	_, err := NewGrantService(repo).SetManagedAuditors(context.Background(), adminUserID,
+		domain.SetManagedAuditorsRequest{AuditorIDs: []int{15, 14}, UpdatedBy: "u"})
+	if !isValidationErr(err) {
+		t.Fatalf("new inactive member 14: err = %v, want ValidationError", err)
+	}
+}

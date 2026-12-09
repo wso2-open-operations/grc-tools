@@ -340,7 +340,8 @@ func (d *Deps) handleCreateGrant(w http.ResponseWriter, r *http.Request) {
 	if label := resolveUserLabel(r.Context(), d, userID); label != "" {
 		grantDetails["user"] = label
 	}
-	if len(req.ManagedAuditorIDs) > 0 {
+	// Log even an explicit [] — it clears the stored set.
+	if req.ManagedAuditorIDs != nil {
 		grantDetails["managedAuditorIds"] = req.ManagedAuditorIDs
 	}
 	d.ActivityLog.Log(r.Context(), createdBy, adminactivity.ActionGranted, adminactivity.EntityGrant, userID, grantDetails)
@@ -380,7 +381,9 @@ func (d *Deps) handleGetManagedAuditors(w http.ResponseWriter, r *http.Request) 
 }
 
 type setManagedAuditorsRequest struct {
-	AuditorIDs []int `json:"auditorIds"`
+	// AuditorIDs is a pointer so an absent key (or a misspelt one) can be told
+	// apart from an explicit []: only [] clears the set.
+	AuditorIDs *[]int `json:"auditorIds"`
 }
 
 // handleSetManagedAuditors serves PUT /api/v1/admin/users/{id}/managed-auditors,
@@ -405,11 +408,12 @@ func (d *Deps) handleSetManagedAuditors(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if req.AuditorIDs == nil {
-		req.AuditorIDs = []int{}
+		response.WriteError(w, http.StatusBadRequest, "auditorIds is required (send [] to clear the set)")
+		return
 	}
 
 	updatedBy := actor(r)
-	auditors, err := d.Grants.SetManagedAuditors(r.Context(), userID, req.AuditorIDs, updatedBy)
+	auditors, err := d.Grants.SetManagedAuditors(r.Context(), userID, *req.AuditorIDs, updatedBy)
 	if err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
@@ -417,7 +421,12 @@ func (d *Deps) handleSetManagedAuditors(w http.ResponseWriter, r *http.Request) 
 	if auditors == nil {
 		auditors = []grant.ManagedAuditor{}
 	}
-	details := map[string]any{"managedAuditorIds": req.AuditorIDs}
+	// Log the set the entity stored (de-duplicated), not the raw request.
+	storedIDs := make([]int, 0, len(auditors))
+	for _, a := range auditors {
+		storedIDs = append(storedIDs, a.ID)
+	}
+	details := map[string]any{"managedAuditorIds": storedIDs}
 	if label := resolveUserLabel(r.Context(), d, userID); label != "" {
 		details["user"] = label
 	}

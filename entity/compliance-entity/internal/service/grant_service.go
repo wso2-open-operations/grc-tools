@@ -206,7 +206,7 @@ func (s *grantService) CreateGrant(ctx context.Context, userID int, req domain.C
 			return domain.UserGrant{}, &apierror.ValidationError{
 				Msg: "managedAuditorIds is only valid for " + domain.ExternalAuditorAdminRoleName}
 		}
-		ids, err := s.validateManagedAuditors(ctx, userID, req.ManagedAuditorIDs)
+		ids, err := s.validateManagedAuditors(ctx, userID, req.ManagedAuditorIDs, nil)
 		if err != nil {
 			return domain.UserGrant{}, err
 		}
@@ -357,8 +357,9 @@ func (s *grantService) CandidatesForPrivilege(ctx context.Context, privilegeName
 	return domain.GrantCandidatesResponse{Candidates: candidates}, nil
 }
 
-// GetManagedAuditors returns the stored managed set. The user must exist; any
-// user may be asked about, and a non-admin simply has an empty set.
+// GetManagedAuditors returns the stored managed set. It does not check that the
+// user exists or still holds the admin role: any id may be asked about, and one
+// with no stored members simply has an empty set.
 func (s *grantService) GetManagedAuditors(ctx context.Context, adminUserID int) (domain.ManagedAuditorsResponse, error) {
 	if adminUserID <= 0 {
 		return domain.ManagedAuditorsResponse{}, &apierror.ValidationError{Msg: "user id must be a positive integer"}
@@ -388,7 +389,19 @@ func (s *grantService) SetManagedAuditors(ctx context.Context, adminUserID int, 
 		return domain.ManagedAuditorsResponse{}, &apierror.ValidationError{
 			Msg: "user does not hold an active " + domain.ExternalAuditorAdminRoleName + " grant"}
 	}
-	ids, err := s.validateManagedAuditors(ctx, adminUserID, req.AuditorIDs)
+	// Members already stored are kept as they are: they may have drifted out of
+	// the rules since being added (lost the auditor grant, been deactivated, been
+	// made an admin), and resending the list must not fail because of that. Only
+	// newly added members are held to the full rules.
+	stored, err := s.repo.ManagedAuditors(ctx, adminUserID)
+	if err != nil {
+		return domain.ManagedAuditorsResponse{}, err
+	}
+	existing := make(map[int]bool, len(stored))
+	for _, m := range stored {
+		existing[m.ID] = true
+	}
+	ids, err := s.validateManagedAuditors(ctx, adminUserID, req.AuditorIDs, existing)
 	if err != nil {
 		return domain.ManagedAuditorsResponse{}, err
 	}
@@ -402,8 +415,10 @@ func (s *grantService) SetManagedAuditors(ctx context.Context, adminUserID int, 
 // de-duplicated, in first-seen order. Every member must be an ACTIVE EXTERNAL
 // user holding the external-auditor role, not the admin themself, and not
 // themselves an External Auditor Admin (no nesting: the scope predicate only
-// follows one level). The admin's own standing is the caller's concern.
-func (s *grantService) validateManagedAuditors(ctx context.Context, adminUserID int, ids []int) ([]int, error) {
+// follows one level). The admin's own standing is the caller's concern. Ids in
+// existing (already stored) are only checked for being positive and not the
+// admin; the standing rules apply to new members only.
+func (s *grantService) validateManagedAuditors(ctx context.Context, adminUserID int, ids []int, existing map[int]bool) ([]int, error) {
 	out := make([]int, 0, len(ids))
 	seen := make(map[int]bool, len(ids))
 	for _, id := range ids {
@@ -418,23 +433,29 @@ func (s *grantService) validateManagedAuditors(ctx context.Context, adminUserID 
 			out = append(out, id)
 		}
 	}
-	if len(out) == 0 {
+	toCheck := make([]int, 0, len(out))
+	for _, id := range out {
+		if !existing[id] {
+			toCheck = append(toCheck, id)
+		}
+	}
+	if len(toCheck) == 0 {
 		return out, nil
 	}
 
-	briefs, err := s.repo.UserBriefs(ctx, out)
+	briefs, err := s.repo.UserBriefs(ctx, toCheck)
 	if err != nil {
 		return nil, err
 	}
-	auditors, err := s.repo.ActiveRoleHolders(ctx, domain.ExternalAuditorRoleName, out)
+	auditors, err := s.repo.ActiveRoleHolders(ctx, domain.ExternalAuditorRoleName, toCheck)
 	if err != nil {
 		return nil, err
 	}
-	admins, err := s.repo.ActiveRoleHolders(ctx, domain.ExternalAuditorAdminRoleName, out)
+	admins, err := s.repo.ActiveRoleHolders(ctx, domain.ExternalAuditorAdminRoleName, toCheck)
 	if err != nil {
 		return nil, err
 	}
-	for _, id := range out {
+	for _, id := range toCheck {
 		b, ok := briefs[id]
 		switch {
 		case !ok:

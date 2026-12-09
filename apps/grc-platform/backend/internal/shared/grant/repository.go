@@ -53,8 +53,9 @@ type Repository interface {
 	// grant must stop working on the holder's very next request.
 	RevokeGrant(ctx context.Context, userID, grantID int, revokedBy string) error
 	// GetManagedAuditors returns the external auditors userID administers
-	// (External Auditor Admin). Empty, never nil, when there are none — or when
-	// userID does not hold an active admin grant, which the entity enforces.
+	// (External Auditor Admin). Empty, never nil, when there are none. It returns
+	// the stored set and does not check that userID still holds an active admin
+	// grant, nor that userID exists.
 	GetManagedAuditors(ctx context.Context, userID int) ([]ManagedAuditor, error)
 	// SetManagedAuditors replaces userID's whole managed-auditor set in one
 	// entity transaction. The entity validates every member (EXTERNAL, active,
