@@ -56,17 +56,33 @@ func (d *Deps) handleExportRisks(w http.ResponseWriter, r *http.Request) {
 	// The export is limited to Compliance (RISK_VIEW_ALL_RISKS, held only by
 	// grc-platform-risk-compliance-admin and grc-platform-risk-compliance-team
 	// among the seeded roles) and Risk Assigners (RISK_CREATE). Both checks are
-	// unscoped (they pass for a holder at any scope): the rows are then narrowed
-	// to the caller's own scope by buildListFilter, exactly as in the list, so
-	// the gate decides who may export, never which risks they see. A register-
-	// scoped assigner exports only that register. Each scoping branch still fails
-	// closed.
+	// unscoped (they pass for a holder at any scope), so the gate alone says
+	// nothing about WHICH risks a caller may export.
+	//
+	// A caller who passes only through RISK_CREATE is therefore narrowed below
+	// to the registers where they hold RISK_CREATE, whatever else they hold:
+	// buildListFilter scopes by RISK_VIEW_RISKS, so without this a caller with
+	// a GLOBAL view role plus a register-scoped assigner grant would export
+	// every risk. Everyone else gets what they see in the list.
 	if !auth.RequireAnyPrivilege(r.Context(), w, privilege.ViewAllRisks, privilege.CreateRisk) {
 		return
 	}
 	filter, empty, ok := d.buildListFilter(w, r)
 	if !ok {
 		return
+	}
+	if !auth.HasPrivilege(r.Context(), privilege.ViewAllRisks) &&
+		!auth.HasGlobalPrivilege(r.Context(), privilege.CreateRisk) {
+		// Replace, not intersect, the list scoping: it also admits risks routed
+		// to the caller's teams, risks they lead an escalation on, and teams
+		// they hold unrelated grants on, none of which RISK_CREATE covers.
+		registerIDs := callerGrants(r.Context()).RegisterScopeIDsFor(privilege.CreateRisk)
+		if len(registerIDs) == 0 {
+			empty = true // fail closed: header-only file, never an unscoped one
+		}
+		filter.ScopeSourceRegisterIDs = registerIDs
+		filter.ScopeAssignmentTeamIDs = nil
+		filter.EscalationLeadUUID = ""
 	}
 	filter.Limit = exportPageSize
 	filter.Offset = 0
