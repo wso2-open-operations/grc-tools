@@ -210,6 +210,11 @@ func NewRouter(db *sql.DB, store *storage.Service) http.Handler {
 	mux.HandleFunc("GET /grants/user/{id}", grantH.GrantsByUserID)
 	mux.HandleFunc("POST /grants/user/{id}", grantH.CreateGrant)
 	mux.HandleFunc("DELETE /grants/user/{id}/{grantId}", grantH.RevokeGrant)
+	// External Auditor Admin's managed auditors. The literal "managed-auditors"
+	// segment is distinct from the numeric {grantId} DELETE above (different
+	// method), so there is no ambiguity.
+	mux.HandleFunc("GET /grants/user/{id}/managed-auditors", grantH.ManagedAuditorsByUserID)
+	mux.HandleFunc("PUT /grants/user/{id}/managed-auditors", grantH.SetManagedAuditors)
 	mux.HandleFunc("GET /roles", grantH.ListRoles)
 
 	// Audit teams

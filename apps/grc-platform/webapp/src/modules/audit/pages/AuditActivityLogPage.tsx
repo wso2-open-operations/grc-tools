@@ -24,6 +24,7 @@ import { useGetControls } from "@modules/audit/api/useGetControls";
 import { useGetAuditActivity, activityLogPageSize } from "@modules/audit/api/useGetAuditActivity";
 import type { TrailEntry, TrailDetails } from "@modules/audit/api/useGetTrail";
 import { auditDisplayName, formatTimestamp } from "@modules/audit/utils/format";
+import { trailActor } from "@modules/audit/utils/auditor";
 import { auditPaths } from "@modules/audit/paths";
 
 const ACTION_LABELS: Record<TrailEntry["action"], string> = {
@@ -201,7 +202,7 @@ export default function AuditActivityLogPage(): JSX.Element {
                 return (
                   <ListingTable.Row key={e.id}>
                     <ListingTable.Cell sx={{ whiteSpace: "nowrap" }}>{formatTimestamp(e.createdAt)}</ListingTable.Cell>
-                    <ListingTable.Cell sx={{ whiteSpace: "nowrap" }}>{e.createdByName || e.createdBy || "—"}</ListingTable.Cell>
+                    <ListingTable.Cell sx={{ whiteSpace: "nowrap" }}>{(e.createdByName || e.createdBy) ? trailActor(e) : "—"}</ListingTable.Cell>
                     <ListingTable.Cell sx={{ whiteSpace: "nowrap" }}>{ACTION_LABELS[e.action] ?? e.action}</ListingTable.Cell>
                     <ListingTable.Cell sx={{ whiteSpace: "nowrap" }}>
                       {e.controlId != null ? (control?.controlNumber ?? `#${e.controlId}`) : "—"}

@@ -54,6 +54,39 @@ const (
 	UserTypeExternal = "EXTERNAL"
 )
 
+// Role names the External Auditor Admin feature keys off. Names rather than
+// ids: ids differ between environments, the seed data fixes the names.
+const (
+	ExternalAuditorRoleName      = "grc-platform-audit-external-auditor"
+	ExternalAuditorAdminRoleName = "grc-platform-audit-external-auditor-admin"
+)
+
+// ManagedAuditor is one external auditor managed by an External Auditor Admin.
+// id and uuid only, like GrantCandidate: the platform stores no name.
+type ManagedAuditor struct {
+	ID   int    `json:"id"`
+	UUID string `json:"uuid"`
+}
+
+// ManagedAuditorsResponse is returned by GET and PUT /grants/user/{id}/managed-auditors.
+type ManagedAuditorsResponse struct {
+	// Auditors is always a slice, never null.
+	Auditors []ManagedAuditor `json:"auditors"`
+}
+
+// SetManagedAuditorsRequest is the payload for PUT /grants/user/{id}/managed-auditors.
+// AuditorIDs replaces the admin's whole managed set; empty clears it.
+type SetManagedAuditorsRequest struct {
+	AuditorIDs []int  `json:"auditorIds"`
+	UpdatedBy  string `json:"updatedBy"`
+}
+
+// UserBrief is the slice of a user row the managed-auditor validation needs.
+type UserBrief struct {
+	UserType string
+	Status   string
+}
+
 // UserGrant is one row of user_role_grant, resolved to names the caller can use
 // without a second lookup.
 //
@@ -108,6 +141,17 @@ type UserGrantsResponse struct {
 	Grants []UserGrant `json:"grants"`
 }
 
+// UserGrantsByUUIDResponse is returned by GET /grants/by-uuid/{uuid}: the grants
+// response plus the caller's managed auditors, so the GRC backend still resolves
+// everything it needs per request in one round trip. Same no-cache rule as
+// UserGrantsResponse.
+type UserGrantsByUUIDResponse struct {
+	UserGrantsResponse
+	// ManagedAuditors is always a slice, never null. Populated only when the user
+	// holds an ACTIVE grant of the External Auditor Admin role; [] otherwise.
+	ManagedAuditors []ManagedAuditor `json:"managedAuditors"`
+}
+
 // CreateUserGrantRequest is the payload for granting a role in a scope.
 //
 // ScopeID must be omitted or 0 when ScopeType is GLOBAL, and must reference an
@@ -118,6 +162,10 @@ type CreateUserGrantRequest struct {
 	ScopeType string `json:"scopeType"`
 	ScopeID   int    `json:"scopeId"`
 	CreatedBy string `json:"createdBy"`
+	// ManagedAuditorIDs is the External Auditor Admin's managed set, applied with
+	// the grant. Optional, and only valid when the role is the External Auditor
+	// Admin role; supplying it for any other role is a validation error.
+	ManagedAuditorIDs []int `json:"managedAuditorIds,omitempty"`
 }
 
 // Role is a row of the shared role table, exposed so an admin UI can populate a

@@ -300,6 +300,7 @@ type stubGrants struct {
 	userID   int
 	userType string
 	grants   []grant.Grant
+	managed  []grant.ManagedAuditor
 	err      error
 	calls    int
 	// gotKey records the value the lookup was keyed on, so a test can assert
@@ -311,7 +312,7 @@ type stubGrants struct {
 func (s *stubGrants) ForUUID(_ context.Context, uuid string) (grant.Caller, error) {
 	s.calls++
 	s.gotKey = uuid
-	return grant.Caller{UserID: s.userID, UserType: s.userType, Grants: s.grants}, s.err
+	return grant.Caller{UserID: s.userID, UserType: s.userType, Grants: s.grants, ManagedAuditors: s.managed}, s.err
 }
 
 func (s *stubGrants) Candidates(_ context.Context, _ string, _ []int) ([]grant.Candidate, error) {
@@ -324,6 +325,14 @@ func (s *stubGrants) CreateGrant(_ context.Context, _ int, _ grant.CreateGrantRe
 
 func (s *stubGrants) RevokeGrant(_ context.Context, _, _ int, _ string) error {
 	return nil
+}
+
+func (s *stubGrants) GetManagedAuditors(_ context.Context, _ int) ([]grant.ManagedAuditor, error) {
+	return s.managed, nil
+}
+
+func (s *stubGrants) SetManagedAuditors(_ context.Context, _ int, _ []int, _ string) ([]grant.ManagedAuditor, error) {
+	return s.managed, nil
 }
 
 // failingGrants fails the test if it is ever consulted.
@@ -347,6 +356,16 @@ func (f *failingGrants) CreateGrant(_ context.Context, _ int, _ grant.CreateGran
 func (f *failingGrants) RevokeGrant(_ context.Context, _, _ int, _ string) error {
 	f.t.Errorf("RevokeGrant must not be called for this caller")
 	return nil
+}
+
+func (f *failingGrants) GetManagedAuditors(_ context.Context, _ int) ([]grant.ManagedAuditor, error) {
+	f.t.Errorf("GetManagedAuditors must not be called for this caller")
+	return nil, nil
+}
+
+func (f *failingGrants) SetManagedAuditors(_ context.Context, _ int, _ []int, _ string) ([]grant.ManagedAuditor, error) {
+	f.t.Errorf("SetManagedAuditors must not be called for this caller")
+	return nil, nil
 }
 
 // grantCfg builds a full-scope config wired to the given grant repository.
@@ -680,5 +699,40 @@ func TestAuth_NoConfiguredAudience_Rejects(t *testing.T) {
 	tok := signedToken(issuer, "any-app-at-all", "uid-1", "user@example.com", nil)
 	if rec := serveWithToken(cfg, tok); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("empty audience set must reject, not accept anything: got %d, want 401", rec.Code)
+	}
+}
+
+// TestAuth_ManagedAuditorsPopulateUserInfo verifies the entity's managed
+// auditors land on UserInfo, index-aligned, and are empty for everyone else.
+func TestAuth_ManagedAuditorsPopulateUserInfo(t *testing.T) {
+	const issuer = "https://idp.example.com"
+	store := privilege.NewForTest(map[string]map[string]bool{})
+	run := func(grants *stubGrants) *middleware.UserInfo {
+		var info *middleware.UserInfo
+		h := middleware.Auth(grantCfg(issuer, store, grants))(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			info = middleware.UserInfoFromContext(r.Context())
+			w.WriteHeader(http.StatusOK)
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/audits", nil)
+		req.Header.Set("Authorization", "Bearer "+signedToken(issuer, "api", "uid-9", "a@example.com", nil))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("got %d, want 200", rec.Code)
+		}
+		return info
+	}
+
+	info := run(&stubGrants{userID: 9, managed: []grant.ManagedAuditor{{ID: 4, UUID: "u-4"}, {ID: 5, UUID: "u-5"}}})
+	if len(info.ManagedAuditorIDs) != 2 || info.ManagedAuditorIDs[0] != 4 || info.ManagedAuditorIDs[1] != 5 {
+		t.Errorf("ManagedAuditorIDs = %v, want [4 5]", info.ManagedAuditorIDs)
+	}
+	if len(info.ManagedAuditorUUIDs) != 2 || info.ManagedAuditorUUIDs[0] != "u-4" || info.ManagedAuditorUUIDs[1] != "u-5" {
+		t.Errorf("ManagedAuditorUUIDs = %v, want [u-4 u-5]", info.ManagedAuditorUUIDs)
+	}
+
+	info = run(&stubGrants{userID: 9})
+	if len(info.ManagedAuditorIDs) != 0 || len(info.ManagedAuditorUUIDs) != 0 {
+		t.Errorf("a caller with no managed auditors must have none, got %v / %v", info.ManagedAuditorIDs, info.ManagedAuditorUUIDs)
 	}
 }

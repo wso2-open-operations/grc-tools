@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/wso2-open-operations/grc-tools/entity/compliance-entity/internal/apierror"
@@ -63,11 +64,17 @@ type GrantService interface {
 	// one per row. Every id in userIDs is present in the result, even with an
 	// empty (never nil) slice.
 	GrantsForUserIDs(ctx context.Context, userIDs []int) (map[int][]domain.UserGrant, error)
-	GrantsForUserUUID(ctx context.Context, uuid string) (domain.UserGrantsResponse, error)
+	// GrantsForUserUUID also returns the caller's managed auditors (External
+	// Auditor Admin), [] unless they hold an ACTIVE grant of that role.
+	GrantsForUserUUID(ctx context.Context, uuid string) (domain.UserGrantsByUUIDResponse, error)
 	CreateGrant(ctx context.Context, userID int, req domain.CreateUserGrantRequest) (domain.UserGrant, error)
 	RevokeGrant(ctx context.Context, userID, grantID int, revokedBy string) error
 	ListRoles(ctx context.Context) (domain.ListRolesResponse, error)
 	CandidatesForPrivilege(ctx context.Context, privilegeName string, teamIDs []int) (domain.GrantCandidatesResponse, error)
+	// GetManagedAuditors and SetManagedAuditors read and replace an External
+	// Auditor Admin's managed set.
+	GetManagedAuditors(ctx context.Context, adminUserID int) (domain.ManagedAuditorsResponse, error)
+	SetManagedAuditors(ctx context.Context, adminUserID int, req domain.SetManagedAuditorsRequest) (domain.ManagedAuditorsResponse, error)
 }
 
 type grantService struct {
@@ -113,16 +120,33 @@ func (s *grantService) GrantsForUserIDs(ctx context.Context, userIDs []int) (map
 	return out, nil
 }
 
-func (s *grantService) GrantsForUserUUID(ctx context.Context, uuid string) (domain.UserGrantsResponse, error) {
+func (s *grantService) GrantsForUserUUID(ctx context.Context, uuid string) (domain.UserGrantsByUUIDResponse, error) {
 	uuid = strings.TrimSpace(uuid)
 	if uuid == "" {
-		return domain.UserGrantsResponse{}, &apierror.ValidationError{Msg: "uuid is required"}
+		return domain.UserGrantsByUUIDResponse{}, &apierror.ValidationError{Msg: "uuid is required"}
 	}
 	userID, userType, grants, err := s.repo.GrantsForUserUUID(ctx, uuid)
 	if err != nil {
-		return domain.UserGrantsResponse{}, err
+		return domain.UserGrantsByUUIDResponse{}, err
 	}
-	return domain.UserGrantsResponse{UserID: userID, UserType: userType, Grants: orEmpty(grants)}, nil
+	resp := domain.UserGrantsByUUIDResponse{
+		UserGrantsResponse: domain.UserGrantsResponse{UserID: userID, UserType: userType, Grants: orEmpty(grants)},
+		ManagedAuditors:    []domain.ManagedAuditor{},
+	}
+	// grants holds only ACTIVE grants of ACTIVE roles (grantSelect), so holding the
+	// admin role here is exactly the "ACTIVE grant" condition — and a user without
+	// it costs no extra query on this hot path.
+	for _, g := range grants {
+		if g.RoleName == domain.ExternalAuditorAdminRoleName {
+			managed, err := s.repo.ManagedAuditors(ctx, userID)
+			if err != nil {
+				return domain.UserGrantsByUUIDResponse{}, err
+			}
+			resp.ManagedAuditors = managed
+			break
+		}
+	}
+	return resp, nil
 }
 
 // orEmpty guarantees a slice serialises as [] rather than null. A caller must
@@ -172,6 +196,21 @@ func (s *grantService) CreateGrant(ctx context.Context, userID int, req domain.C
 
 	if err := s.validateScope(ctx, role, &req); err != nil {
 		return domain.UserGrant{}, err
+	}
+
+	// Validate the managed set before anything is written. The target does not
+	// hold the admin role yet (this grant is what gives it), so that check is
+	// skipped here and enforced for PUT instead.
+	if req.ManagedAuditorIDs != nil {
+		if role.RoleName != domain.ExternalAuditorAdminRoleName {
+			return domain.UserGrant{}, &apierror.ValidationError{
+				Msg: "managedAuditorIds is only valid for " + domain.ExternalAuditorAdminRoleName}
+		}
+		ids, err := s.validateManagedAuditors(ctx, userID, req.ManagedAuditorIDs, nil)
+		if err != nil {
+			return domain.UserGrant{}, err
+		}
+		req.ManagedAuditorIDs = ids
 	}
 
 	grant, err := s.repo.CreateGrant(ctx, userID, req)
@@ -316,6 +355,131 @@ func (s *grantService) CandidatesForPrivilege(ctx context.Context, privilegeName
 		candidates = []domain.GrantCandidate{}
 	}
 	return domain.GrantCandidatesResponse{Candidates: candidates}, nil
+}
+
+// GetManagedAuditors returns the stored managed set. It does not check that the
+// user exists or still holds the admin role: any id may be asked about, and one
+// with no stored members simply has an empty set.
+func (s *grantService) GetManagedAuditors(ctx context.Context, adminUserID int) (domain.ManagedAuditorsResponse, error) {
+	if adminUserID <= 0 {
+		return domain.ManagedAuditorsResponse{}, &apierror.ValidationError{Msg: "user id must be a positive integer"}
+	}
+	auditors, err := s.repo.ManagedAuditors(ctx, adminUserID)
+	if err != nil {
+		return domain.ManagedAuditorsResponse{}, err
+	}
+	return domain.ManagedAuditorsResponse{Auditors: orEmptyAuditors(auditors)}, nil
+}
+
+// SetManagedAuditors replaces the admin's whole managed set. The target must
+// hold an ACTIVE External Auditor Admin grant; an empty list clears the set.
+func (s *grantService) SetManagedAuditors(ctx context.Context, adminUserID int, req domain.SetManagedAuditorsRequest) (domain.ManagedAuditorsResponse, error) {
+	if adminUserID <= 0 {
+		return domain.ManagedAuditorsResponse{}, &apierror.ValidationError{Msg: "user id must be a positive integer"}
+	}
+	req.UpdatedBy = strings.TrimSpace(req.UpdatedBy)
+	if req.UpdatedBy == "" {
+		return domain.ManagedAuditorsResponse{}, &apierror.ValidationError{Msg: "updatedBy is required"}
+	}
+	holders, err := s.repo.ActiveRoleHolders(ctx, domain.ExternalAuditorAdminRoleName, []int{adminUserID})
+	if err != nil {
+		return domain.ManagedAuditorsResponse{}, err
+	}
+	if !holders[adminUserID] {
+		return domain.ManagedAuditorsResponse{}, &apierror.ValidationError{
+			Msg: "user does not hold an active " + domain.ExternalAuditorAdminRoleName + " grant"}
+	}
+	// Members already stored are kept as they are: they may have drifted out of
+	// the rules since being added (lost the auditor grant, been deactivated, been
+	// made an admin), and resending the list must not fail because of that. Only
+	// newly added members are held to the full rules.
+	stored, err := s.repo.ManagedAuditors(ctx, adminUserID)
+	if err != nil {
+		return domain.ManagedAuditorsResponse{}, err
+	}
+	existing := make(map[int]bool, len(stored))
+	for _, m := range stored {
+		existing[m.ID] = true
+	}
+	ids, err := s.validateManagedAuditors(ctx, adminUserID, req.AuditorIDs, existing)
+	if err != nil {
+		return domain.ManagedAuditorsResponse{}, err
+	}
+	if err := s.repo.ReplaceManagedAuditors(ctx, adminUserID, ids, req.UpdatedBy); err != nil {
+		return domain.ManagedAuditorsResponse{}, err
+	}
+	return s.GetManagedAuditors(ctx, adminUserID)
+}
+
+// validateManagedAuditors checks a proposed managed set and returns it
+// de-duplicated, in first-seen order. Every member must be an ACTIVE EXTERNAL
+// user holding the external-auditor role, not the admin themself, and not
+// themselves an External Auditor Admin (no nesting: the scope predicate only
+// follows one level). The admin's own standing is the caller's concern. Ids in
+// existing (already stored) are only checked for being positive and not the
+// admin; the standing rules apply to new members only.
+func (s *grantService) validateManagedAuditors(ctx context.Context, adminUserID int, ids []int, existing map[int]bool) ([]int, error) {
+	out := make([]int, 0, len(ids))
+	seen := make(map[int]bool, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, &apierror.ValidationError{Msg: "auditorIds must be positive integers"}
+		}
+		if id == adminUserID {
+			return nil, &apierror.ValidationError{Msg: "an admin cannot manage themself"}
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	toCheck := make([]int, 0, len(out))
+	for _, id := range out {
+		if !existing[id] {
+			toCheck = append(toCheck, id)
+		}
+	}
+	if len(toCheck) == 0 {
+		return out, nil
+	}
+
+	briefs, err := s.repo.UserBriefs(ctx, toCheck)
+	if err != nil {
+		return nil, err
+	}
+	auditors, err := s.repo.ActiveRoleHolders(ctx, domain.ExternalAuditorRoleName, toCheck)
+	if err != nil {
+		return nil, err
+	}
+	admins, err := s.repo.ActiveRoleHolders(ctx, domain.ExternalAuditorAdminRoleName, toCheck)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range toCheck {
+		b, ok := briefs[id]
+		switch {
+		case !ok:
+			return nil, &apierror.ValidationError{Msg: "managed auditor " + strconv.Itoa(id) + " does not exist"}
+		case b.UserType != domain.UserTypeExternal:
+			return nil, &apierror.ValidationError{Msg: "managed auditor " + strconv.Itoa(id) + " must be an EXTERNAL user"}
+		case b.Status != "ACTIVE":
+			return nil, &apierror.ValidationError{Msg: "managed auditor " + strconv.Itoa(id) + " is not an active user"}
+		case !auditors[id]:
+			return nil, &apierror.ValidationError{
+				Msg: "managed auditor " + strconv.Itoa(id) + " does not hold an active " + domain.ExternalAuditorRoleName + " grant"}
+		case admins[id]:
+			return nil, &apierror.ValidationError{
+				Msg: "managed auditor " + strconv.Itoa(id) + " is itself an " + domain.ExternalAuditorAdminRoleName + " and cannot be managed"}
+		}
+	}
+	return out, nil
+}
+
+func orEmptyAuditors(a []domain.ManagedAuditor) []domain.ManagedAuditor {
+	if a == nil {
+		return []domain.ManagedAuditor{}
+	}
+	return a
 }
 
 func contains(haystack []string, needle string) bool {

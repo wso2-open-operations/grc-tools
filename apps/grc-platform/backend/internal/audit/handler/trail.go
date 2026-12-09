@@ -18,6 +18,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,8 +63,22 @@ func (h *trailHandler) resolveTrailActors(ctx context.Context, entries []*model.
 			uuidTypes[e.CreatedBy] = e.CreatedByUserType
 		}
 	}
+	// On-behalf-of auditors are named by the same lookup. Always EXTERNAL —
+	// only EXTERNAL users can be managed auditors — and never overriding a
+	// type already known for that uuid as an actor.
+	for _, e := range entries {
+		e.OnBehalfOf = onBehalfOfFromDetails(e.Details)
+		if e.OnBehalfOf != nil && e.OnBehalfOf.UUID != "" {
+			if _, seen := uuidTypes[e.OnBehalfOf.UUID]; !seen {
+				uuidTypes[e.OnBehalfOf.UUID] = "EXTERNAL"
+			}
+		}
+	}
 	people := h.directory.LookupAllTyped(ctx, uuidTypes)
 	for _, e := range entries {
+		if e.OnBehalfOf != nil {
+			e.OnBehalfOf.Name = personName(people, e.OnBehalfOf.UUID)
+		}
 		p, ok := people[e.CreatedBy]
 		if !ok {
 			e.CreatedByName = e.CreatedBy
@@ -77,6 +92,41 @@ func (h *trailHandler) resolveTrailActors(ctx context.Context, entries []*model.
 		default:
 			e.CreatedByName = e.CreatedBy
 		}
+	}
+}
+
+// onBehalfOfFromDetails lifts onBehalfOfUserId/onBehalfOfUuid out of an
+// entry's details JSON (written by service.WithOnBehalfOf). Nil when the
+// entry carries none or the details are not the expected object — an
+// ordinary entry, or an older one, simply has no on-behalf-of.
+func onBehalfOfFromDetails(details json.RawMessage) *model.TrailOnBehalfOf {
+	if len(details) == 0 {
+		return nil
+	}
+	var d struct {
+		UserID *int   `json:"onBehalfOfUserId"`
+		UUID   string `json:"onBehalfOfUuid"`
+	}
+	if err := json.Unmarshal(details, &d); err != nil || d.UserID == nil {
+		return nil
+	}
+	return &model.TrailOnBehalfOf{UserID: *d.UserID, UUID: d.UUID}
+}
+
+// personName renders uuid's directory entry with the same fallbacks as the
+// actor name: display name, then email, then the bare uuid.
+func personName(people map[string]directory.Person, uuid string) string {
+	p, ok := people[uuid]
+	if !ok {
+		return uuid
+	}
+	switch {
+	case strings.TrimSpace(p.DisplayName) != "":
+		return strings.TrimSpace(p.DisplayName)
+	case p.Email != "":
+		return p.Email
+	default:
+		return uuid
 	}
 }
 

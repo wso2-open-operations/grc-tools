@@ -35,7 +35,12 @@ type GrantRepository interface {
 	// GrantsForUserUUID also returns user_type, which the GRC backend's auth
 	// middleware cross-checks against its own caller classification.
 	GrantsForUserUUID(ctx context.Context, uuid string) (int, string, []domain.UserGrant, error)
+	// CreateGrant inserts the grant and, when req.ManagedAuditorIDs is non-nil,
+	// replaces the user's managed-auditor set in the same transaction. The caller
+	// has already validated the ids.
 	CreateGrant(ctx context.Context, userID int, req domain.CreateUserGrantRequest) (*domain.UserGrant, error)
+	// RevokeGrant also clears the user's managed-auditor set, in the same
+	// transaction, when it takes away their last ACTIVE External Auditor Admin grant.
 	RevokeGrant(ctx context.Context, userID, grantID int, revokedBy string) error
 	GetRoleByID(ctx context.Context, roleID int) (*domain.Role, error)
 	ListRoles(ctx context.Context) ([]domain.Role, error)
@@ -48,9 +53,31 @@ type GrantRepository interface {
 	// UserType returns the target user's user_type (INTERNAL/EXTERNAL), for
 	// validateScope's assignable_user_type check.
 	UserType(ctx context.Context, userID int) (string, error)
+
+	// ManagedAuditors returns the stored managed set of an External Auditor Admin
+	// (never nil). It does not check the admin still holds the role; callers that
+	// need that — the by-uuid path — check the grants they already have.
+	ManagedAuditors(ctx context.Context, adminUserID int) ([]domain.ManagedAuditor, error)
+	// ReplaceManagedAuditors replaces the admin's whole managed set in one
+	// transaction. updatedBy is the actor's uuid, stored as created_by when it
+	// resolves to a user and NULL otherwise.
+	ReplaceManagedAuditors(ctx context.Context, adminUserID int, auditorIDs []int, updatedBy string) error
+	// UserBriefs returns type and status for each of the given users that exists.
+	UserBriefs(ctx context.Context, userIDs []int) (map[int]domain.UserBrief, error)
+	// ActiveRoleHolders returns which of userIDs hold an ACTIVE grant of the
+	// ACTIVE role roleName, in any scope.
+	ActiveRoleHolders(ctx context.Context, roleName string, userIDs []int) (map[int]bool, error)
 }
 
 type grantRepo struct{ db *sql.DB }
+
+// grantDB is the part of *sql.DB / *sql.Tx the grant helpers need, so the same
+// code runs inside a transaction or on its own.
+type grantDB interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
 
 // NewGrantRepository constructs a GrantRepository backed by the given pool.
 func NewGrantRepository(db *sql.DB) GrantRepository { return &grantRepo{db: db} }
@@ -217,10 +244,34 @@ func (r *grantRepo) GrantsForUserUUID(ctx context.Context, uuid string) (int, st
 // status = 'INACTIVE' rather than deleting, so the row survives as a record
 // that the grant once existed, and re-granting must be able to reuse it.
 func (r *grantRepo) CreateGrant(ctx context.Context, userID int, req domain.CreateUserGrantRequest) (*domain.UserGrant, error) {
+	if req.ManagedAuditorIDs == nil {
+		return createGrant(ctx, r.db, userID, req)
+	}
+	// One transaction, so a grant is never stored without the managed set the
+	// caller asked for.
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("grant.CreateGrant begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	grant, err := createGrant(ctx, tx, userID, req)
+	if err != nil {
+		return nil, err
+	}
+	if err := replaceManagedAuditors(ctx, tx, userID, req.ManagedAuditorIDs, req.CreatedBy); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("grant.CreateGrant commit: %w", err)
+	}
+	return grant, nil
+}
+
+func createGrant(ctx context.Context, q grantDB, userID int, req domain.CreateUserGrantRequest) (*domain.UserGrant, error) {
 	// The insert result is deliberately discarded: LastInsertId is 0 on the
 	// ON DUPLICATE KEY path when nothing changed, so the grant is read back by
 	// its natural key below rather than trusted from here.
-	_, err := r.db.ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 		INSERT INTO user_role_grant (user_id, role_id, scope_type, scope_id, status, created_by)
 		VALUES (?, ?, ?, ?, 'ACTIVE', ?)
 		ON DUPLICATE KEY UPDATE
@@ -234,7 +285,7 @@ func (r *grantRepo) CreateGrant(ctx context.Context, userID int, req domain.Crea
 		return nil, fmt.Errorf("grant.CreateGrant: %w", err)
 	}
 
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := q.QueryContext(ctx,
 		grantSelect+" AND g.user_id = ? AND g.role_id = ? AND g.scope_type = ? AND g.scope_id = ?",
 		userID, req.RoleID, req.ScopeType, req.ScopeID)
 	if err != nil {
@@ -263,7 +314,13 @@ func (r *grantRepo) CreateGrant(ctx context.Context, userID int, req domain.Crea
 // Scoped by user_id as well as grant id so a mismatched pair cannot revoke
 // another user's grant by guessing an id.
 func (r *grantRepo) RevokeGrant(ctx context.Context, userID, grantID int, revokedBy string) error {
-	res, err := r.db.ExecContext(ctx,
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("grant.RevokeGrant begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	res, err := tx.ExecContext(ctx,
 		"UPDATE user_role_grant SET status = 'INACTIVE', updated_by = ? WHERE id = ? AND user_id = ?",
 		revokedBy, grantID, userID)
 	if err != nil {
@@ -275,6 +332,32 @@ func (r *grantRepo) RevokeGrant(ctx context.Context, userID, grantID int, revoke
 	}
 	if n == 0 {
 		return &apierror.NotFoundError{Msg: "grant not found"}
+	}
+
+	// Losing the last ACTIVE External Auditor Admin grant ends the admin's
+	// managed set. The scope predicate already ignores it without the grant, so
+	// this is housekeeping — it stops a later re-grant silently resurrecting an
+	// old set.
+	var roleName string
+	if err := tx.QueryRowContext(ctx,
+		"SELECT r.role_name FROM user_role_grant g JOIN `role` r ON r.id = g.role_id WHERE g.id = ?",
+		grantID).Scan(&roleName); err != nil {
+		return fmt.Errorf("grant.RevokeGrant role lookup: %w", err)
+	}
+	if roleName == domain.ExternalAuditorAdminRoleName {
+		holders, err := activeRoleHolders(ctx, tx, roleName, []int{userID})
+		if err != nil {
+			return err
+		}
+		if !holders[userID] {
+			if _, err := tx.ExecContext(ctx,
+				"DELETE FROM audit_auditor_admin_member WHERE admin_user_id = ?", userID); err != nil {
+				return fmt.Errorf("grant.RevokeGrant clear managed auditors: %w", err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("grant.RevokeGrant commit: %w", err)
 	}
 	return nil
 }
@@ -471,6 +554,156 @@ func (r *grantRepo) RolesCarryingAnyPrivilege(ctx context.Context, privilegeName
 			return nil, fmt.Errorf("grant.RolesCarryingAnyPrivilege scan: %w", err)
 		}
 		out[roleID] = true
+	}
+	return out, rows.Err()
+}
+
+// ManagedAuditors returns the stored managed set of an External Auditor Admin,
+// ordered by user id. A member whose uuid has not been backfilled comes back
+// with "" rather than failing the scan, as in CandidatesForPrivilege.
+func (r *grantRepo) ManagedAuditors(ctx context.Context, adminUserID int) ([]domain.ManagedAuditor, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT u.id, COALESCE(u.uuid, '')
+		FROM   audit_auditor_admin_member m
+		JOIN   `+"`user`"+` u ON u.id = m.auditor_user_id
+		WHERE  m.admin_user_id = ?
+		ORDER BY u.id`, adminUserID)
+	if err != nil {
+		return nil, fmt.Errorf("grant.ManagedAuditors: %w", err)
+	}
+	defer rows.Close()
+
+	out := []domain.ManagedAuditor{}
+	for rows.Next() {
+		var a domain.ManagedAuditor
+		if err := rows.Scan(&a.ID, &a.UUID); err != nil {
+			return nil, fmt.Errorf("grant.ManagedAuditors scan: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (r *grantRepo) ReplaceManagedAuditors(ctx context.Context, adminUserID int, auditorIDs []int, updatedBy string) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("grant.ReplaceManagedAuditors begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	// Lock the admin's active External Auditor Admin grant rows and require one.
+	// RevokeGrant's UPDATE takes the same row lock, so a concurrent revoke either
+	// commits first (no active row here, we refuse) or waits for us and then
+	// clears the set we wrote. Without the locking read, a replacement that
+	// started before a revoke could write after it and survive the revoke.
+	var lockedID int
+	err = tx.QueryRowContext(ctx, `
+		SELECT g.id
+		FROM   user_role_grant g
+		JOIN   `+"`role`"+` r ON r.id = g.role_id
+		WHERE  g.user_id = ? AND g.status = 'ACTIVE' AND r.status = 'ACTIVE' AND r.role_name = ?
+		LIMIT  1
+		FOR UPDATE`, adminUserID, domain.ExternalAuditorAdminRoleName).Scan(&lockedID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return &apierror.ValidationError{
+			Msg: "user does not hold an active " + domain.ExternalAuditorAdminRoleName + " grant"}
+	}
+	if err != nil {
+		return fmt.Errorf("grant.ReplaceManagedAuditors lock grant: %w", err)
+	}
+
+	if err := replaceManagedAuditors(ctx, tx, adminUserID, auditorIDs, updatedBy); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("grant.ReplaceManagedAuditors commit: %w", err)
+	}
+	return nil
+}
+
+// replaceManagedAuditors deletes and re-inserts the admin's managed set on q,
+// which must be a transaction for the replacement to be atomic.
+func replaceManagedAuditors(ctx context.Context, q grantDB, adminUserID int, auditorIDs []int, updatedBy string) error {
+	if _, err := q.ExecContext(ctx,
+		"DELETE FROM audit_auditor_admin_member WHERE admin_user_id = ?", adminUserID); err != nil {
+		return fmt.Errorf("grant.replaceManagedAuditors delete: %w", err)
+	}
+	for _, id := range auditorIDs {
+		// created_by is the actor's user id, resolved from their uuid; NULL when
+		// it does not resolve (the column is nullable, ON DELETE SET NULL).
+		if _, err := q.ExecContext(ctx, `
+			INSERT INTO audit_auditor_admin_member (admin_user_id, auditor_user_id, created_by)
+			VALUES (?, ?, (SELECT id FROM `+"`user`"+` WHERE uuid = ?))`,
+			adminUserID, id, updatedBy); err != nil {
+			if isFKViolation(err) {
+				return &apierror.ValidationError{Msg: "unknown user in managed auditors"}
+			}
+			return fmt.Errorf("grant.replaceManagedAuditors insert: %w", err)
+		}
+	}
+	return nil
+}
+
+func (r *grantRepo) UserBriefs(ctx context.Context, userIDs []int) (map[int]domain.UserBrief, error) {
+	out := map[int]domain.UserBrief{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	ph := strings.Repeat("?,", len(userIDs))
+	args := make([]any, len(userIDs))
+	for i, id := range userIDs {
+		args[i] = id
+	}
+	rows, err := r.db.QueryContext(ctx,
+		"SELECT id, user_type, status FROM `user` WHERE id IN ("+ph[:len(ph)-1]+")", args...) // #nosec G202
+	if err != nil {
+		return nil, fmt.Errorf("grant.UserBriefs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		var b domain.UserBrief
+		if err := rows.Scan(&id, &b.UserType, &b.Status); err != nil {
+			return nil, fmt.Errorf("grant.UserBriefs scan: %w", err)
+		}
+		out[id] = b
+	}
+	return out, rows.Err()
+}
+
+func (r *grantRepo) ActiveRoleHolders(ctx context.Context, roleName string, userIDs []int) (map[int]bool, error) {
+	return activeRoleHolders(ctx, r.db, roleName, userIDs)
+}
+
+// activeRoleHolders is the shared body of ActiveRoleHolders, runnable inside a
+// transaction. The grant and the role must both be ACTIVE — the same rule
+// grantSelect and the scope predicate apply.
+func activeRoleHolders(ctx context.Context, q grantDB, roleName string, userIDs []int) (map[int]bool, error) {
+	out := map[int]bool{}
+	if len(userIDs) == 0 {
+		return out, nil
+	}
+	ph := strings.Repeat("?,", len(userIDs))
+	args := []any{roleName}
+	for _, id := range userIDs {
+		args = append(args, id)
+	}
+	rows, err := q.QueryContext(ctx, `
+		SELECT DISTINCT g.user_id
+		FROM   user_role_grant g
+		JOIN   `+"`role`"+` r ON r.id = g.role_id
+		WHERE  g.status = 'ACTIVE' AND r.status = 'ACTIVE' AND r.role_name = ?
+		  AND  g.user_id IN (`+ph[:len(ph)-1]+")", args...) // #nosec G202
+	if err != nil {
+		return nil, fmt.Errorf("grant.activeRoleHolders: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("grant.activeRoleHolders scan: %w", err)
+		}
+		out[id] = true
 	}
 	return out, rows.Err()
 }

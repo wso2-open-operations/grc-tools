@@ -2411,6 +2411,11 @@ paths:
         it (not a replacement) until every backend caller has redeployed onto
         uuid-based auth. Same no-store, not-cached, 404-on-unknown-user
         contract as by-email.
+
+
+        Also returns managedAuditors: the external auditors this user manages
+        as an External Auditor Admin. Always an array; populated only while the
+        user holds an ACTIVE grant of grc-platform-audit-external-auditor-admin.
       operationId: getGrantsByUUID
       parameters:
       - name: uuid
@@ -2420,11 +2425,11 @@ paths:
           type: string
       responses:
         '200':
-          description: The user's active grants
+          description: The user's active grants and managed auditors
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UserGrantsResponse'
+                $ref: '#/components/schemas/UserGrantsByUUIDResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -2477,6 +2482,13 @@ paths:
         MANAGE_USERS — grant management is only ever handed out GLOBAL.
 
 
+        managedAuditorIds is optional and only valid for
+        grc-platform-audit-external-auditor-admin (400 for any other role). The
+        members are validated before the grant is inserted, then the grant and
+        the admin's managed set are written in one transaction. Omit it to leave
+        the managed set untouched; send [] to clear it.
+
+
         Not yet wired up: internal/server/routes.go deliberately does not
         register this handler until the MANAGE_USERS-gated admin grant editor
         is built to call it. Calling this path today 404s.
@@ -2507,6 +2519,68 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalServerError'
+  /grants/user/{id}/managed-auditors:
+    get:
+      tags:
+      - Role Grants
+      summary: List the external auditors an External Auditor Admin manages
+      description: >-
+        Returns the stored managed set (empty for a user who manages no one).
+        Not cached.
+      operationId: getManagedAuditors
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: The managed auditors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedAuditorsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags:
+      - Role Grants
+      summary: Replace an External Auditor Admin's managed auditors
+      description: >-
+        Replaces the whole set in one transaction; an empty list clears it.
+        Rejected with 400 unless the target user holds an ACTIVE
+        grc-platform-audit-external-auditor-admin grant, and unless every member
+        is an ACTIVE EXTERNAL user holding an ACTIVE
+        grc-platform-audit-external-auditor grant, is not the admin themself,
+        and does not itself hold the admin role (no nesting). Duplicate ids are
+        collapsed.
+      operationId: setManagedAuditors
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetManagedAuditorsRequest'
+      responses:
+        '200':
+          description: The managed auditors after the update
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedAuditorsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
   /grants/user/{id}/{grantId}:
     delete:
       tags:
@@ -2521,6 +2595,10 @@ paths:
 
         revokedBy is required and recorded in updated_by, so the row names who
         removed the grant as well as who conferred it (created_by).
+
+
+        Revoking a user's last ACTIVE grc-platform-audit-external-auditor-admin
+        grant also deletes their managed auditors, in the same transaction.
 
 
         Not yet wired up: internal/server/routes.go deliberately does not
@@ -4538,6 +4616,46 @@ components:
             reach only the risks they are personally named on.
           items:
             $ref: '#/components/schemas/UserGrant'
+    ManagedAuditor:
+      type: object
+      properties:
+        id:
+          type: integer
+        uuid:
+          type: string
+          description: The auditor's Asgardeo id. Empty when not yet backfilled.
+    ManagedAuditorsResponse:
+      type: object
+      properties:
+        auditors:
+          type: array
+          description: Always present, possibly empty.
+          items:
+            $ref: '#/components/schemas/ManagedAuditor'
+    SetManagedAuditorsRequest:
+      type: object
+      required: [updatedBy]
+      properties:
+        auditorIds:
+          type: array
+          description: The complete managed set. Empty or omitted clears it.
+          items:
+            type: integer
+        updatedBy:
+          type: string
+          description: The acting user's uuid.
+    UserGrantsByUUIDResponse:
+      allOf:
+      - $ref: '#/components/schemas/UserGrantsResponse'
+      - type: object
+        properties:
+          managedAuditors:
+            type: array
+            description: >-
+              Always present. Populated only while the user holds an ACTIVE
+              grc-platform-audit-external-auditor-admin grant; [] otherwise.
+            items:
+              $ref: '#/components/schemas/ManagedAuditor'
     CreateUserGrantRequest:
       type: object
       required: [roleId, scopeType]
@@ -4554,6 +4672,15 @@ components:
             for any other scope type.
         createdBy:
           type: string
+        managedAuditorIds:
+          type: array
+          description: >-
+            Only valid when the role is
+            grc-platform-audit-external-auditor-admin. The admin's managed set,
+            applied with the grant in one transaction. Omit to leave it
+            untouched; [] clears it.
+          items:
+            type: integer
     AuditTeam:
       type: object
       properties:

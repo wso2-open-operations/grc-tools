@@ -55,6 +55,13 @@ type UserInfo struct {
 	// UserID is the caller's internal user.id, resolved alongside their grants.
 	// Zero when the caller has no platform user row yet.
 	UserID int
+	// ManagedAuditorIDs / ManagedAuditorUUIDs are the external auditors this
+	// caller administers as an External Auditor Admin, index-aligned (same
+	// auditor at the same position in both). Nil for everyone else. Read fresh
+	// with the grants on every request, so revoking the admin role or removing
+	// an auditor from the set applies on the caller's very next request.
+	ManagedAuditorIDs   []int
+	ManagedAuditorUUIDs []string
 }
 
 // Config holds JWT validation settings loaded from environment variables.
@@ -380,6 +387,10 @@ func Auth(cfg Config) func(http.Handler) http.Handler {
 					return
 				}
 				info.UserID = caller.UserID
+				for _, m := range caller.ManagedAuditors {
+					info.ManagedAuditorIDs = append(info.ManagedAuditorIDs, m.ID)
+					info.ManagedAuditorUUIDs = append(info.ManagedAuditorUUIDs, m.UUID)
+				}
 				// Log-only for a mismatch that only narrows access on its own.
 				// Corrected for the one direction where believing the token
 				// would grant more access than the row intends: an EXTERNAL

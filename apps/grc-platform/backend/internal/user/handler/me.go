@@ -36,6 +36,10 @@ type myProfileResponse struct {
 	// token, which doesn't exist at all in mock-auth mode. Omitted when the
 	// caller has no platform user row yet.
 	UserID *int `json:"user_id,omitempty"`
+	// ManagedAuditorUUIDs are the uuids of the external auditors the caller
+	// administers as an External Auditor Admin, so the UI can treat their
+	// controls as the caller's own. Always an array — empty for everyone else.
+	ManagedAuditorUUIDs []string `json:"managed_auditor_uuids"`
 }
 
 // handleGetMyProfile returns the signed-in user's name, profile photo, and
@@ -55,13 +59,25 @@ func handleGetMyProfile(hrClient *hrentity.Client, users userentity.Repository) 
 			return
 		}
 
-		var resp myProfileResponse
+		resp := myProfileResponse{ManagedAuditorUUIDs: []string{}}
+		for _, id := range userInfo.ManagedAuditorUUIDs {
+			if id != "" {
+				resp.ManagedAuditorUUIDs = append(resp.ManagedAuditorUUIDs, id)
+			}
+		}
 		if u, err := users.GetByUUID(r.Context(), userInfo.Subject); err == nil && u != nil {
 			resp.UserID = &u.ID
 		}
 
 		emp, err := hrClient.GetEmployeeByEmail(r.Context(), userInfo.Email)
 		if err != nil {
+			// The managed set comes from the token context, not HR. Don't let an
+			// HR outage hide it from an External Auditor Admin's UI; name and
+			// photo are simply left empty.
+			if len(resp.ManagedAuditorUUIDs) > 0 {
+				response.WriteJSONValue(w, http.StatusOK, resp)
+				return
+			}
 			response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 			return
 		}

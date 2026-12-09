@@ -94,9 +94,10 @@ func productScopeWhere(scope domain.Scope, userID int, scopeTeamIDs []int) (stri
 			WHERE a.product_id = audit_product.id AND c.owner_id = ?)`,
 			[]any{userID}
 	case domain.ScopeAssigned:
+		pred, args := assignedAuditorPredicate("c", userID)
 		return ` AND EXISTS (SELECT 1 FROM audit a JOIN audit_control c ON c.audit_id = a.id
-			WHERE a.product_id = audit_product.id AND c.auditor_id = ?)`,
-			[]any{userID}
+			WHERE a.product_id = audit_product.id AND ` + pred + `)`,
+			args
 	case domain.ScopeTeam:
 		pred, args := teamScopePredicate("c", scopeTeamIDs, userID)
 		return ` AND EXISTS (SELECT 1 FROM audit a JOIN audit_control c ON c.audit_id = a.id

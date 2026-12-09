@@ -229,7 +229,8 @@ WHERE  r.role_name = 'grc-platform-management'
 --
 -- assignable_user_type declares which kind of person a role may be granted
 -- to (INTERNAL/EXTERNAL identities live in separate Asgardeo organisations).
--- Every role here is INTERNAL except grc-platform-audit-external-auditor.
+-- Every role here is INTERNAL except grc-platform-audit-external-auditor and
+-- grc-platform-audit-external-auditor-admin.
 INSERT INTO `role` (role_name, description, module, scope_basis, assignable_user_type, status) VALUES
   ('grc-platform-risk-compliance-admin',
    'Risk Hub administrator. Full access to all risk privileges, including final compliance approval, rejection, and closure.',
@@ -266,6 +267,9 @@ INSERT INTO `role` (role_name, description, module, scope_basis, assignable_user
    'AUDIT', NULL, 'INTERNAL', 'ACTIVE'),
   ('grc-platform-audit-external-auditor',
    'Audit External Auditor - validate + select sample for assigned controls',
+   'AUDIT', NULL, 'EXTERNAL', 'ACTIVE'),
+  ('grc-platform-audit-external-auditor-admin',
+   'Audit External Auditor Admin - same as external auditor, and may also act on the controls assigned to the external auditors it manages',
    'AUDIT', NULL, 'EXTERNAL', 'ACTIVE')
 ON DUPLICATE KEY UPDATE
   description           = VALUES(description),
@@ -599,6 +603,18 @@ JOIN   privilege p ON p.privilege_name IN (
   'AUDIT_VIEW_AUDITS', 'AUDIT_VALIDATE_EVIDENCE', 'AUDIT_SELECT_SAMPLE', 'AUDIT_ADD_COMMENT'
 ) AND p.status = 'ACTIVE'
 WHERE  r.role_name = 'grc-platform-audit-external-auditor'
+ON DUPLICATE KEY UPDATE is_active = TRUE;
+
+-- grc-platform-audit-external-auditor-admin — same 4 privileges as the external
+-- auditor. Its extra reach (the managed auditors' controls) comes from
+-- audit_auditor_admin_member, not from a privilege.
+INSERT INTO role_privilege (role_id, privilege_id, is_active)
+SELECT r.id, p.id, TRUE
+FROM   `role` r
+JOIN   privilege p ON p.privilege_name IN (
+  'AUDIT_VIEW_AUDITS', 'AUDIT_VALIDATE_EVIDENCE', 'AUDIT_SELECT_SAMPLE', 'AUDIT_ADD_COMMENT'
+) AND p.status = 'ACTIVE'
+WHERE  r.role_name = 'grc-platform-audit-external-auditor-admin'
 ON DUPLICATE KEY UPDATE is_active = TRUE;
 
 -- ── Retire roles and privileges replaced by user_role_grant ───────────────────

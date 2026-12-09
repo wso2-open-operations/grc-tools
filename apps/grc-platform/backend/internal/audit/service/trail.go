@@ -32,6 +32,43 @@ const defaultTrailLimit = 100
 // defaultAuditTrailLimit is the default page size for the audit-wide activity log.
 const defaultAuditTrailLimit = 100
 
+// OnBehalfOf names the auditor an External Auditor Admin acted for.
+type OnBehalfOf struct {
+	UserID int
+	UUID   string
+}
+
+type onBehalfOfKey struct{}
+
+// WithOnBehalfOf returns ctx marked so the trail rows written through it
+// (RecordControlAction, RecordEvidenceAction) gain onBehalfOfUserId and
+// onBehalfOfUuid in their details. The actor column is untouched — it stays
+// whoever actually did it. Carried on ctx so it reaches the trail writes
+// buried inside controlService.UpdateStatus without widening every signature
+// between the handler and the trail.
+func WithOnBehalfOf(ctx context.Context, o OnBehalfOf) context.Context {
+	return context.WithValue(ctx, onBehalfOfKey{}, o)
+}
+
+// applyOnBehalfOf returns details with the ctx's on-behalf-of auditor merged
+// in, copying rather than mutating the caller's map. Unchanged when ctx
+// carries none.
+func applyOnBehalfOf(ctx context.Context, details map[string]any) map[string]any {
+	o, ok := ctx.Value(onBehalfOfKey{}).(OnBehalfOf)
+	if !ok {
+		return details
+	}
+	merged := make(map[string]any, len(details)+2)
+	for k, v := range details {
+		merged[k] = v
+	}
+	merged["onBehalfOfUserId"] = o.UserID
+	if o.UUID != "" {
+		merged["onBehalfOfUuid"] = o.UUID
+	}
+	return merged
+}
+
 // TrailService defines business operations for the audit trail (append-only log).
 type TrailService interface {
 	// ListByControl returns a control's history, newest first, with the total count.
@@ -85,6 +122,7 @@ func (s *trailService) ListByAudit(ctx context.Context, auditID int, filter mode
 }
 
 func (s *trailService) RecordControlAction(ctx context.Context, auditID, controlID int, action, actor string, details map[string]any) error {
+	details = applyOnBehalfOf(ctx, details)
 	var detailsJSON string
 	if len(details) > 0 {
 		b, err := json.Marshal(details)
@@ -114,6 +152,7 @@ func (s *trailService) RecordEvidenceAction(ctx context.Context, auditID, contro
 	if len(fileNames) > 0 {
 		payload["files"] = fileNames
 	}
+	payload = applyOnBehalfOf(ctx, payload)
 	details, err := json.Marshal(payload)
 	if err != nil {
 		return err

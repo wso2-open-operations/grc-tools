@@ -78,6 +78,8 @@ func RegisterRoutes(mux routeguard.Router, deps Deps) {
 	mux.HandleFunc("PATCH /api/v1/admin/users/{id}/status", d.handleUpdateUserStatus)
 	mux.HandleFunc("POST /api/v1/admin/users/{id}/grants", d.handleCreateGrant)
 	mux.HandleFunc("DELETE /api/v1/admin/users/{id}/grants/{grantId}", d.handleRevokeGrant)
+	mux.HandleFunc("GET /api/v1/admin/users/{id}/managed-auditors", d.handleGetManagedAuditors)
+	mux.HandleFunc("PUT /api/v1/admin/users/{id}/managed-auditors", d.handleSetManagedAuditors)
 	mux.HandleFunc("GET /api/v1/admin/roles", d.handleListRoles)
 	mux.HandleFunc("GET /api/v1/admin/activity-log", d.handleListActivityLog)
 	mux.HandleFunc("POST /api/v1/admin/directory-sync/run", dsh.run)

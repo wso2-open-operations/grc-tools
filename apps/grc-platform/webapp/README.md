@@ -140,6 +140,7 @@ EVIDENCE_PENDING
 - **Compliance Team** — submits evidence when status is `EVIDENCE_PENDING`
 - **Internal Compliance Admin** — reviews at `EVIDENCE_INTERNAL_REVIEW`; approve → `EVIDENCE_UNDER_VALIDATION`; reject → `EVIDENCE_PENDING`
 - **External Auditor** — validates at `EVIDENCE_UNDER_VALIDATION`; approve → `COMPLETE`; reject → `EVIDENCE_PENDING`
+- **External Auditor Admin** — an External Auditor who also manages a list of external auditors (set by a Compliance Admin on the Users page). Sees and does exactly what an External Auditor can, for their own controls and for the controls assigned to the auditors they manage, e.g. to cover an absent auditor. History shows the admin as the actor, "on behalf of" the assigned auditor.
 
 ### Operational Effectiveness (`requirementType = OE`)
 

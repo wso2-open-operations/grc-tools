@@ -48,7 +48,8 @@ func (r *dashboardRepo) scopeWhere(scope domain.Scope, userID int, scopeTeamIDs 
 	case domain.ScopeOwned:
 		return " AND c.owner_id = ?", []any{userID}
 	case domain.ScopeAssigned:
-		return " AND c.auditor_id = ?", []any{userID}
+		pred, args := assignedAuditorPredicate("c", userID)
+		return " AND " + pred, args
 	case domain.ScopeTeam:
 		return r.teamScopeWhere(userID, scopeTeamIDs)
 	default: // ScopeNone and any unrecognized value scope to nothing.
@@ -74,8 +75,10 @@ func (r *dashboardRepo) teamScopeWhere(userID int, scopeTeamIDs []int) (string, 
 			args = append(args, id)
 		}
 	}
-	terms = append(terms, "c.owner_id = ?", "c.auditor_id = ?")
-	args = append(args, userID, userID)
+	auditorPred, auditorArgs := assignedAuditorPredicate("c", userID)
+	terms = append(terms, "c.owner_id = ?", auditorPred)
+	args = append(args, userID)
+	args = append(args, auditorArgs...)
 	return " AND (" + strings.Join(terms, " OR ") + ")", args
 }
 

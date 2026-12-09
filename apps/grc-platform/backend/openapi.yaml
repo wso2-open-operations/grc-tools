@@ -5112,6 +5112,10 @@ paths:
       tags:
       - Admin
       summary: Grant a role to a user in a scope
+      description: |
+        managedAuditorIds is optional and only valid when the role is
+        grc-platform-audit-external-auditor-admin; the members are validated
+        before the grant is stored.
       operationId: createAdminGrant
       parameters:
       - $ref: '#/components/parameters/AdminUserId'
@@ -5159,6 +5163,70 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /api/v1/admin/users/{id}/managed-auditors:
+    get:
+      tags:
+      - Admin
+      summary: List the external auditors an External Auditor Admin manages
+      description: |
+        Returns the stored set. An empty array when the user manages no one.
+        Requires MANAGE_USERS.
+      operationId: getManagedAuditors
+      parameters:
+      - $ref: '#/components/parameters/AdminUserId'
+      responses:
+        '200':
+          description: The managed auditors
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedAuditorsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+    put:
+      tags:
+      - Admin
+      summary: Replace the set of external auditors an External Auditor Admin manages
+      description: |
+        Replaces the whole set in one step; an empty list clears it. The target
+        must hold an active grc-platform-audit-external-auditor-admin grant. Every
+        member must be an active EXTERNAL user holding the external auditor role,
+        and may not be the admin themself or another External Auditor Admin.
+        The acting user is always the authenticated caller. Requires MANAGE_USERS.
+      operationId: setManagedAuditors
+      parameters:
+      - $ref: '#/components/parameters/AdminUserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetManagedAuditorsRequest'
+      responses:
+        '200':
+          description: The managed auditors after the change
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedAuditorsResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
         '500':
           $ref: '#/components/responses/InternalServerError'
   /api/v1/admin/roles:
@@ -5465,6 +5533,14 @@ components:
           type: string
         thumbnail_url:
           type: string
+        managed_auditor_uuids:
+          type: array
+          description: |
+            Asgardeo ids of the external auditors this caller manages as an External
+            Auditor Admin, so the UI can enable actions on their controls. Always an
+            array; empty for everyone else.
+          items:
+            type: string
     ResolveUserRequest:
       type: object
       required:
@@ -6555,6 +6631,18 @@ components:
           additionalProperties: true
           nullable: true
           description: Raw JSON recorded with the event (e.g. {"from","to","via"}), passed through untouched.
+        onBehalfOf:
+          type: object
+          nullable: true
+          description: |
+            Present when an External Auditor Admin performed an auditor action for a
+            control's assigned auditor. createdBy stays the admin; this names the
+            auditor the action was done for. Omitted otherwise.
+          properties:
+            userId:
+              type: integer
+            name:
+              type: string
     TrailListResponse:
       type: object
       properties:
@@ -8666,6 +8754,37 @@ components:
           type: string
         scopeId:
           type: integer
+        managedAuditorIds:
+          type: array
+          description: |
+            User ids of the external auditors this External Auditor Admin manages.
+            Rejected for any other role. Omitted leaves the stored set unchanged;
+            an empty array clears it.
+          items:
+            type: integer
+    ManagedAuditor:
+      type: object
+      properties:
+        id:
+          type: integer
+        uuid:
+          type: string
+    ManagedAuditorsResponse:
+      type: object
+      properties:
+        auditors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedAuditor'
+    SetManagedAuditorsRequest:
+      type: object
+      required:
+      - auditorIds
+      properties:
+        auditorIds:
+          type: array
+          items:
+            type: integer
     # --- Audit Teams --------------------------------------------------------
     CreateAuditTeamRequest:
       type: object

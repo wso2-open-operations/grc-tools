@@ -43,6 +43,12 @@ func (s stubGrants) CreateGrant(context.Context, int, grant.CreateGrantRequest) 
 	return grant.Grant{}, nil
 }
 func (s stubGrants) RevokeGrant(context.Context, int, int, string) error { return nil }
+func (s stubGrants) GetManagedAuditors(context.Context, int) ([]grant.ManagedAuditor, error) {
+	return nil, nil
+}
+func (s stubGrants) SetManagedAuditors(context.Context, int, []int, string) ([]grant.ManagedAuditor, error) {
+	return nil, nil
+}
 
 // entityStub serves POST /controls/search with a single canned control.
 func entityStub(t *testing.T, control map[string]any) *httptest.Server {

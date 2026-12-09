@@ -165,6 +165,9 @@ func (h *evidenceHandler) submitSample(w http.ResponseWriter, r *http.Request) {
 
 	user := auth.FromContext(r.Context())
 	actor := user.Subject
+	// Trail rows below record an External Auditor Admin acting for the
+	// control's auditor; a no-op for the auditor themself.
+	trailCtx := onBehalfOfContext(r.Context(), control)
 	fileCount, err := h.popSvc.SubmitSample(r.Context(), auditID, controlID, round.ID, req.FolderPath, actor)
 	if err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
@@ -176,7 +179,7 @@ func (h *evidenceHandler) submitSample(w http.ResponseWriter, r *http.Request) {
 		response.WriteError(w, http.StatusBadRequest, "provide sample files, a note, or both")
 		return
 	}
-	if err := h.controlSvc.UpdateStatusWithSample(r.Context(), auditID, controlID, "SUBMITTED_SAMPLE", req.Note, actor); err != nil {
+	if err := h.controlSvc.UpdateStatusWithSample(trailCtx, auditID, controlID, "SUBMITTED_SAMPLE", req.Note, actor); err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}
@@ -194,7 +197,7 @@ func (h *evidenceHandler) submitSample(w http.ResponseWriter, r *http.Request) {
 	// UpdateStatusWithSample already records a generic status-change trail row
 	// (statusChangeAction); this adds the same explicit attribution row that
 	// evidence/population submission get, matching population.go's submitPopulation.
-	recordEvidenceTrail(r.Context(), h.trailSvc, auditID, controlID, 0, actor, channelWebApp, user.Issuer, nil)
+	recordEvidenceTrail(trailCtx, h.trailSvc, auditID, controlID, 0, actor, channelWebApp, user.Issuer, nil)
 	response.WriteJSONValue(w, http.StatusCreated, map[string]any{
 		"status":    "SUBMITTED_SAMPLE",
 		"fileCount": fileCount,
@@ -226,7 +229,7 @@ func (h *evidenceHandler) requestSampleTime(w http.ResponseWriter, r *http.Reque
 	}
 	actor := auth.FromContext(r.Context()).Subject
 	statusReq := model.UpdateStatusRequest{Status: "AWAITING_SAMPLE"}
-	if err := h.controlSvc.UpdateStatus(r.Context(), auditID, controlID, statusReq, actor); err != nil {
+	if err := h.controlSvc.UpdateStatus(onBehalfOfContext(r.Context(), control), auditID, controlID, statusReq, actor); err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}

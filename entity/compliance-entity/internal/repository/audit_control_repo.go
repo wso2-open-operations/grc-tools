@@ -273,7 +273,8 @@ func controlScopeWhere(scope domain.Scope, userID int, scopeTeamIDs []int) (stri
 	case domain.ScopeOwned:
 		return " AND c.owner_id = ?", []any{userID}
 	case domain.ScopeAssigned:
-		return " AND c.auditor_id = ?", []any{userID}
+		pred, args := assignedAuditorPredicate("c", userID)
+		return " AND " + pred, args
 	case domain.ScopeTeam:
 		pred, args := teamScopePredicate("c", scopeTeamIDs, userID)
 		return " AND " + pred, args
@@ -306,10 +307,10 @@ func teamScopePredicate(alias string, scopeTeamIDs []int, userID int) (string, [
 			args = append(args, id)
 		}
 	}
-	terms = append(terms,
-		alias+".owner_id   = ?",
-		alias+".auditor_id = ?")
-	args = append(args, userID, userID)
+	auditorPred, auditorArgs := assignedAuditorPredicate(alias, userID)
+	terms = append(terms, alias+".owner_id   = ?", auditorPred)
+	args = append(args, userID)
+	args = append(args, auditorArgs...)
 	return "(" + strings.Join(terms, " OR ") + ")", args
 }
 

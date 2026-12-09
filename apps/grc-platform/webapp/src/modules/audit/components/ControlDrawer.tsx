@@ -78,7 +78,8 @@ import { useReviewEvidence } from "@modules/audit/api/useReviewEvidence";
 import { evidenceQueryKey, type EvidenceSubmission } from "@modules/audit/api/useGetEvidence";
 import { useCurrentUserId } from "@modules/audit/hooks/useCurrentUserId";
 import { useOverrideControlStatus } from "@modules/audit/api/useOverrideControlStatus";
-import { isAssignedAuditor } from "@modules/audit/utils/auditor";
+import { useManagedAuditorUuids } from "@modules/audit/hooks/useManagedAuditorUuids";
+import { isActingOnBehalf, isAssignedAuditor } from "@modules/audit/utils/auditor";
 import type { AuditControl, ControlStatus } from "@modules/audit/types/audit";
 import { useAuditPrivileges } from "@modules/audit/hooks/useAuditPrivileges";
 import { AuditPrivilege } from "@modules/audit/privileges";
@@ -1540,7 +1541,11 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
   // requireAssignedAuditor). Kept as two flags rather than one isAuditor so a
   // card is never offered to an auditor whose grants can't back it. Admins
   // (ManageControls) bypass the assignment check the same way they do server-side.
-  const isControlAuditor = Boolean(control) && isAssignedAuditor(control as AuditControl, currentUserId);
+  const managedAuditorUuids = useManagedAuditorUuids();
+  const isControlAuditor =
+    Boolean(control) && isAssignedAuditor(control as AuditControl, currentUserId, managedAuditorUuids);
+  const actingOnBehalf =
+    Boolean(control) && isActingOnBehalf(control as AuditControl, currentUserId, managedAuditorUuids);
   const canSelectSample = canManageControls || (isControlAuditor && can(AuditPrivilege.SelectSample));
   const canValidateEvidence = canManageControls || (isControlAuditor && can(AuditPrivilege.ValidateEvidence));
   const validateEvidence = useValidateEvidence();
@@ -1707,6 +1712,12 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
               {control.description}
             </Typography>
           </Box>
+
+          {actingOnBehalf && (
+            <Alert severity="info" sx={{ mx: 3, mb: 1.5, fontSize: "0.8rem", flexShrink: 0 }}>
+              Acting on behalf of {control.auditorName ?? "the assigned auditor"}
+            </Alert>
+          )}
 
           {/* ── Tabs ── */}
           <Tabs
