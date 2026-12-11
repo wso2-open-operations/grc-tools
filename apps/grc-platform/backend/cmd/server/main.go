@@ -173,7 +173,7 @@ func main() {
 	}
 
 	userhandler.RegisterRoutes(mux, userDeps)
-	metahandler.RegisterRoutes(mux, metahandler.Deps{UserGuideURL: cfg.UserGuideURL})
+	metahandler.RegisterRoutes(mux, metahandler.Deps{UserGuideURL: cfg.UserGuideURL, RiskProcedureURL: cfg.RiskProcedureURL})
 	riskDeps := buildRiskDeps(entityCli, fileSvc, hrClient, grantRepo, dirSvc, scimClient, cfg.Email, cfg.LeadEscalationEmailsEnabled, cfg.RiskReviewCompletionEnabled, activityLog, cfg.AIGateway)
 	// Overdue-risk escalation sweep. Constructed here regardless of
 	// SCHEDULER_ENABLED: the scheduler below runs it on the daily tick, and

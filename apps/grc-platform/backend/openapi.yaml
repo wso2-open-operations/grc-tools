@@ -86,6 +86,28 @@ paths:
                     example: https://example.com/grc-user-guide
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /api/v1/meta/risk-procedure-url:
+    get:
+      tags:
+      - Meta
+      summary: Get the Risk Procedure document URL
+      description: Served from GRC_RISK_PROCEDURE_URL. `url` is an empty string when not configured, in which case One WSO2's Security and Compliance rail hides its "Risk Procedure" row. Same access rule as the user guide URL; a caller with no GRC Platform privilege gets an empty `url`.
+      operationId: getRiskProcedureUrl
+      responses:
+        '200':
+          description: The configured Risk Procedure URL (empty when unset)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - url
+                properties:
+                  url:
+                    type: string
+                    example: https://example.com/risk-procedure
+        '401':
+          $ref: '#/components/responses/Unauthorized'
   # ---------------------------------------------------------------------------
   # Audit Hub
   # ---------------------------------------------------------------------------
