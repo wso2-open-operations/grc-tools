@@ -34,21 +34,30 @@ type Deps struct {
 	// Compliance rail) hides its "User Guide" row rather than treating an
 	// empty string as an error.
 	UserGuideURL string
+	// RiskProcedureURL is GRC_RISK_PROCEDURE_URL; same semantics as UserGuideURL.
+	RiskProcedureURL string
 }
 
 type userGuideURLResponse struct {
 	URL string `json:"url"`
 }
 
-// RegisterRoutes mounts the meta routes onto mux.
-func RegisterRoutes(mux routeguard.Router, deps Deps) {
-	mux.HandleFunc("GET /api/v1/meta/user-guide-url", func(w http.ResponseWriter, r *http.Request) {
-		url := deps.UserGuideURL
+// urlHandler serves a configured help link, withheld (empty) from callers who
+// hold no GRC Platform privilege.
+func urlHandler(configured string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		url := configured
 		if !holdsAnyPrivilege(r) {
 			url = ""
 		}
 		response.WriteJSONValue(w, http.StatusOK, userGuideURLResponse{URL: url})
-	})
+	}
+}
+
+// RegisterRoutes mounts the meta routes onto mux.
+func RegisterRoutes(mux routeguard.Router, deps Deps) {
+	mux.HandleFunc("GET /api/v1/meta/user-guide-url", urlHandler(deps.UserGuideURL))
+	mux.HandleFunc("GET /api/v1/meta/risk-procedure-url", urlHandler(deps.RiskProcedureURL))
 }
 
 // holdsAnyPrivilege reports whether the caller has access to at least one

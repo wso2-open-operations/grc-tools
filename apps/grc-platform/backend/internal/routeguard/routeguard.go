@@ -39,7 +39,8 @@ var externalVisible = map[string]bool{
 	// ── Meta ─────────────────────────────────────────────────────────────────
 	// A help link, nothing module-specific — visible to every authenticated
 	// caller, internal or external.
-	"GET /api/v1/meta/user-guide-url": true,
+	"GET /api/v1/meta/user-guide-url":     true,
+	"GET /api/v1/meta/risk-procedure-url": true,
 
 	// ── Audit Hub: landing pages ─────────────────────────────────────────────
 	// Internal-only: the dashboard page is hidden from external auditors.

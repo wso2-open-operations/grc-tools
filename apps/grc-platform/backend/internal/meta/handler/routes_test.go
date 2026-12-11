@@ -68,22 +68,24 @@ func TestUserGuideURLAccess(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL})
+			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL})
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/meta/user-guide-url", nil)
-			req = req.WithContext(tt.ctx(req.Context()))
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
+			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url"} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req = req.WithContext(tt.ctx(req.Context()))
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
 
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want 200", rec.Code)
-			}
-			var got userGuideURLResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatalf("decode body %q: %v", rec.Body.String(), err)
-			}
-			if got.URL != tt.want {
-				t.Errorf("url = %q, want %q", got.URL, tt.want)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200", rec.Code)
+				}
+				var got userGuideURLResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+					t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+				}
+				if got.URL != tt.want {
+					t.Errorf("%s: url = %q, want %q", path, got.URL, tt.want)
+				}
 			}
 		})
 	}
