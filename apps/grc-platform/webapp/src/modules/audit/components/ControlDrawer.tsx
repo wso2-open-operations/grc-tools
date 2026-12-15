@@ -58,6 +58,7 @@ import { useEffect, useRef, useState, type JSX } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import ControlStatusChip from "@modules/audit/components/ControlStatusChip";
 import UserAvatar from "@modules/audit/components/UserAvatar";
+import RejectCommentDialog from "@modules/audit/components/RejectCommentDialog";
 import { formatAuditDate } from "@modules/audit/utils/format";
 import EvidenceUploadBox from "@modules/audit/components/EvidenceUploadBox";
 import SubmittedEvidenceList from "@modules/audit/components/SubmittedEvidenceList";
@@ -758,9 +759,11 @@ function PopulationReviewCard({
   const color = mode === "review" ? "#b45309" : "#7c3aed";
   const hoverColor = mode === "review" ? "#92400e" : "#6d28d9";
 
-  function decide(decision: "APPROVE" | "REJECT") {
+  const [confirmReject, setConfirmReject] = useState(false);
+
+  function decide(decision: "APPROVE" | "REJECT", comment?: string) {
     mutation.mutate(
-      { auditId, controlId, decision },
+      { auditId, controlId, decision, comment },
       { onSuccess: (data) => onDecided(data.status as ControlStatus) },
     );
   }
@@ -785,7 +788,7 @@ function PopulationReviewCard({
           variant="outlined"
           disabled={mutation.isPending}
           startIcon={<XCircle size={15} />}
-          onClick={() => decide("REJECT")}
+          onClick={() => setConfirmReject(true)}
           sx={{ textTransform: "none", fontWeight: 600, color: "#dc2626", borderColor: "#dc2626", "&:hover": { borderColor: "#b91c1c", bgcolor: "rgba(220,38,38,0.04)" } }}
         >
           Reject
@@ -794,6 +797,14 @@ function PopulationReviewCard({
       {mutation.isError && (
         <Alert severity="error" sx={{ mt: 1, fontSize: "0.8rem" }}>{(mutation.error as Error).message}</Alert>
       )}
+      <RejectCommentDialog
+        open={confirmReject}
+        title="Reject population?"
+        message="Add a comment explaining what the process owner needs to correct."
+        confirmLabel="Reject"
+        onConfirm={(comment) => decide("REJECT", comment)}
+        onClose={() => setConfirmReject(false)}
+      />
     </SectionCard>
   );
 }
@@ -1560,6 +1571,8 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
   // Reject refetch first and block on a mismatch (see handleEvidenceDecision).
   const [evidenceChangedWarning, setEvidenceChangedWarning] = useState(false);
   const [isCheckingEvidence, setIsCheckingEvidence] = useState(false);
+  // Which evidence decision stage has its reject-comment dialog open.
+  const [confirmReject, setConfirmReject] = useState<"review" | "validate" | null>(null);
   const [evidenceRefreshError, setEvidenceRefreshError] = useState<string | null>(null);
   // Id of the control currently open, so an async decision started on one
   // control can tell the drawer has since moved to another.
@@ -1604,7 +1617,7 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
 
   // Refetches evidence before deciding; blocks instead of deciding blind if
   // the file set changed since the reviewer's copy.
-  async function handleEvidenceDecision(c: AuditControl, decision: "APPROVE" | "REJECT") {
+  async function handleEvidenceDecision(c: AuditControl, decision: "APPROVE" | "REJECT", comment?: string) {
     const key = evidenceQueryKey(c.auditId, c.id);
     const latestFileIds = (subs: EvidenceSubmission[] | undefined) =>
       (subs?.[0]?.files ?? []).map((f) => f.id).sort((a, b) => a - b).join(",");
@@ -1637,7 +1650,7 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
     }
     setEvidenceChangedWarning(false);
     reviewEvidence.mutate(
-      { auditId: c.auditId, controlId: c.id, decision },
+      { auditId: c.auditId, controlId: c.id, decision, comment },
       { onSuccess: (data) => applyServerStatus(c, data.status as ControlStatus) },
     );
   }
@@ -1959,7 +1972,7 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
                   variant="outlined"
                   disabled={reviewEvidence.isPending || isCheckingEvidence}
                   startIcon={<XCircle size={15} />}
-                  onClick={() => void handleEvidenceDecision(control, "REJECT")}
+                  onClick={() => setConfirmReject("review")}
                   sx={{ textTransform: "none", fontWeight: 600, color: "#dc2626", borderColor: "#dc2626", "&:hover": { borderColor: "#b91c1c", bgcolor: "rgba(220,38,38,0.04)" } }}
                 >
                   Reject
@@ -1986,6 +1999,14 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
               {reviewEvidence.isError && (
                 <Alert severity="error" sx={{ mt: 1, fontSize: "0.8rem" }}>{(reviewEvidence.error as Error).message}</Alert>
               )}
+              <RejectCommentDialog
+                open={confirmReject === "review"}
+                title="Reject evidence?"
+                message="Add a comment explaining what the process owner needs to correct."
+                confirmLabel="Reject"
+                onConfirm={(comment) => void handleEvidenceDecision(control, "REJECT", comment)}
+                onClose={() => setConfirmReject(null)}
+              />
             </SectionCard>
             )}
 
@@ -2017,10 +2038,7 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
                   variant="outlined"
                   disabled={validateEvidence.isPending}
                   startIcon={<RotateCcw size={15} />}
-                  onClick={() => validateEvidence.mutate(
-                    { auditId: control.auditId, controlId: control.id, decision: "REJECT" },
-                    { onSuccess: (data) => applyServerStatus(control, data.status as ControlStatus) },
-                  )}
+                  onClick={() => setConfirmReject("validate")}
                   sx={{ textTransform: "none", fontWeight: 600 }}
                 >
                   Request Resubmission
@@ -2029,6 +2047,17 @@ export default function ControlDrawer({ control, open, onClose }: ControlDrawerP
               {validateEvidence.isError && (
                 <Alert severity="error" sx={{ mt: 1, fontSize: "0.8rem" }}>{(validateEvidence.error as Error).message}</Alert>
               )}
+              <RejectCommentDialog
+                open={confirmReject === "validate"}
+                title="Request resubmission?"
+                message="Add a comment explaining what the process owner needs to correct."
+                confirmLabel="Request Resubmission"
+                onConfirm={(comment) => validateEvidence.mutate(
+                  { auditId: control.auditId, controlId: control.id, decision: "REJECT", comment },
+                  { onSuccess: (data) => applyServerStatus(control, data.status as ControlStatus) },
+                )}
+                onClose={() => setConfirmReject(null)}
+              />
             </SectionCard>
             )}
 
