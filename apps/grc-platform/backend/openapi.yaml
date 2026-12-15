@@ -1465,7 +1465,7 @@ paths:
       tags:
       - Audit Evidence
       summary: Assigned auditor's decision on evidence that passed internal review
-      description: Approve closes the control out (COMPLETE); reject sends it to EVIDENCE_NEED_CLARIFICATION. Auditor-gated — caller's email must match the control's assigned auditor.
+      description: Approve closes the control out (COMPLETE); reject sends it to EVIDENCE_NEED_CLARIFICATION and requires a non-blank comment (400 otherwise). Auditor-gated — caller's email must match the control's assigned auditor.
       operationId: validateEvidence
       parameters:
       - $ref: '#/components/parameters/AuditId'
@@ -6538,6 +6538,7 @@ components:
         comment:
           type: string
           nullable: true
+          description: Required (non-blank) when decision is REJECT; the endpoint returns 400 otherwise. Optional for APPROVE.
     SampleSubmitRequest:
       type: object
       properties:

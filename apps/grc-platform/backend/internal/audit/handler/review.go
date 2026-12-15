@@ -188,6 +188,14 @@ func (h *evidenceHandler) decideRound(w http.ResponseWriter, r *http.Request, p 
 	if !ok {
 		return
 	}
+	// Every rejection — internal review or auditor validation, evidence or
+	// population — must say why, so the team knows what to fix. Checked before
+	// any state is written.
+	if req.Decision == "REJECT" &&
+		(req.Comment == nil || strings.TrimSpace(*req.Comment) == "") {
+		response.WriteError(w, http.StatusBadRequest, "a comment is required when rejecting")
+		return
+	}
 	// ctx carries the on-behalf-of marker for the trail rows below; everything
 	// else about the request context is unchanged.
 	ctx := r.Context()
