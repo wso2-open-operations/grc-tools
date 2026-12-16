@@ -18,10 +18,12 @@ package handler
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/audit/model"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/audit/service"
@@ -29,6 +31,10 @@ import (
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/auth"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/shared/privilege"
 )
+
+// maxRejectionCommentLength caps a rejection reason (characters). Far below
+// the TEXT column's byte limit even at 4 bytes per character.
+const maxRejectionCommentLength = 2000
 
 // isAuditorOrManager reports whether actor is the control's assigned auditor
 // (auditorID is control.auditor_id) or an External Auditor Admin who manages
@@ -195,6 +201,13 @@ func (h *evidenceHandler) decideRound(w http.ResponseWriter, r *http.Request, p 
 	if req.Decision == "REJECT" &&
 		(req.Comment == nil || strings.TrimSpace(*req.Comment) == "") {
 		response.WriteError(w, http.StatusBadRequest, "a comment is required when rejecting")
+		return
+	}
+	// Bounded so an over-long reason is a clean 400 up front, not a failed
+	// control update after the round status was already written.
+	if req.Comment != nil && utf8.RuneCountInString(*req.Comment) > maxRejectionCommentLength {
+		response.WriteError(w, http.StatusBadRequest,
+			fmt.Sprintf("comment must be at most %d characters", maxRejectionCommentLength))
 		return
 	}
 	// ctx carries the on-behalf-of marker for the trail rows below; everything

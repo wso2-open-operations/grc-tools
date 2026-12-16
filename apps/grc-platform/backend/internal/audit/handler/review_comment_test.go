@@ -111,6 +111,7 @@ func TestDecideRound_RejectRequiresComment(t *testing.T) {
 		{"null comment", `{"decision":"REJECT","comment":null}`, http.StatusBadRequest, false},
 		{"empty comment", `{"decision":"REJECT","comment":""}`, http.StatusBadRequest, false},
 		{"blank comment", `{"decision":"REJECT","comment":"  \n\t"}`, http.StatusBadRequest, false},
+		{"over-long comment", `{"decision":"REJECT","comment":"` + strings.Repeat("a", maxRejectionCommentLength+1) + `"}`, http.StatusBadRequest, false},
 		{"with comment proceeds", `{"decision":"REJECT","comment":"Missing Q3 logs"}`, http.StatusInternalServerError, true},
 	}
 	for _, ep := range endpoints {
