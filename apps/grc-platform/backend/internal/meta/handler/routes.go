@@ -19,6 +19,8 @@
 package handler
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/response"
@@ -36,18 +38,22 @@ type Deps struct {
 	UserGuideURL string
 	// RiskProcedureURL is GRC_RISK_PROCEDURE_URL; same semantics as UserGuideURL.
 	RiskProcedureURL string
+	// NamedOnRisk reports whether the caller is named as an action owner on a
+	// risk — the one way to reach the Risk Hub with no privilege at all. It
+	// lets such callers see the help links. May be nil (treated as false).
+	NamedOnRisk func(ctx context.Context) (bool, error)
 }
 
 type userGuideURLResponse struct {
 	URL string `json:"url"`
 }
 
-// urlHandler serves a configured help link, withheld (empty) from callers who
-// hold no GRC Platform privilege.
-func urlHandler(configured string) http.HandlerFunc {
+// urlHandler serves a configured help link, withheld (empty) from callers with
+// no access to the GRC Platform: no privilege and not named on any risk.
+func urlHandler(configured string, namedOnRisk func(context.Context) (bool, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		url := configured
-		if !holdsAnyPrivilege(r) {
+		if url != "" && !holdsAnyPrivilege(r) && !isNamedOnRisk(r, namedOnRisk) {
 			url = ""
 		}
 		response.WriteJSONValue(w, http.StatusOK, userGuideURLResponse{URL: url})
@@ -56,14 +62,13 @@ func urlHandler(configured string) http.HandlerFunc {
 
 // RegisterRoutes mounts the meta routes onto mux.
 func RegisterRoutes(mux routeguard.Router, deps Deps) {
-	mux.HandleFunc("GET /api/v1/meta/user-guide-url", urlHandler(deps.UserGuideURL))
-	mux.HandleFunc("GET /api/v1/meta/risk-procedure-url", urlHandler(deps.RiskProcedureURL))
+	mux.HandleFunc("GET /api/v1/meta/user-guide-url", urlHandler(deps.UserGuideURL, deps.NamedOnRisk))
+	mux.HandleFunc("GET /api/v1/meta/risk-procedure-url", urlHandler(deps.RiskProcedureURL, deps.NamedOnRisk))
 }
 
 // holdsAnyPrivilege reports whether the caller has access to at least one
-// GRC Platform privilege. A caller with none has nothing in the platform, so
-// the guide is withheld (empty URL, which the rail already treats as "hide
-// the row"). Local dev allow-all mode counts as access.
+// GRC Platform privilege. Local dev allow-all mode counts as access. A caller
+// with none may still be an Action Owner; see isNamedOnRisk.
 func holdsAnyPrivilege(r *http.Request) bool {
 	if auth.AllowAll(r.Context()) {
 		return true
@@ -74,4 +79,20 @@ func holdsAnyPrivilege(r *http.Request) bool {
 		}
 	}
 	return false
+}
+
+// isNamedOnRisk reports whether a caller holding no privilege is an Action
+// Owner on some risk, which gives them Risk Hub access by identity alone. A
+// lookup failure counts as "no": the link is a convenience, so a transient
+// store error hides it rather than failing the request.
+func isNamedOnRisk(r *http.Request, lookup func(context.Context) (bool, error)) bool {
+	if lookup == nil {
+		return false
+	}
+	named, err := lookup(r.Context())
+	if err != nil {
+		slog.WarnContext(r.Context(), "meta: risk involvement lookup failed; withholding help link", "error", err)
+		return false
+	}
+	return named
 }

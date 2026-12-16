@@ -173,7 +173,6 @@ func main() {
 	}
 
 	userhandler.RegisterRoutes(mux, userDeps)
-	metahandler.RegisterRoutes(mux, metahandler.Deps{UserGuideURL: cfg.UserGuideURL, RiskProcedureURL: cfg.RiskProcedureURL})
 	riskDeps := buildRiskDeps(entityCli, fileSvc, hrClient, grantRepo, dirSvc, scimClient, cfg.Email, cfg.LeadEscalationEmailsEnabled, cfg.RiskReviewCompletionEnabled, activityLog, cfg.AIGateway)
 	// Overdue-risk escalation sweep. Constructed here regardless of
 	// SCHEDULER_ENABLED: the scheduler below runs it on the daily tick, and
@@ -206,6 +205,11 @@ func main() {
 	)
 	riskDeps.TriggerLikelihoodRecheckJob = likelihoodRecheckJob.RunOnce
 	riskhandler.RegisterRoutes(mux, riskDeps)
+	metahandler.RegisterRoutes(mux, metahandler.Deps{
+		UserGuideURL:     cfg.UserGuideURL,
+		RiskProcedureURL: cfg.RiskProcedureURL,
+		NamedOnRisk:      riskDeps.CallerNamedOnRisk,
+	})
 	// The HR client reaches the audit module only when lead-escalation emails
 	// are on; nil otherwise, so no lead (line manager) is ever resolved there.
 	var auditHRClient *hrentity.Client
