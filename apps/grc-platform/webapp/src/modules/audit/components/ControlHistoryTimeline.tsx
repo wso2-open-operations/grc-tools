@@ -35,6 +35,7 @@ import { useGetTrail, type TrailEntry, type TrailDetails } from "@modules/audit/
 import { useGetEvidence } from "@modules/audit/api/useGetEvidence";
 import { useGetPopulation } from "@modules/audit/api/useGetPopulation";
 import { useGetComments, type AuditComment } from "@modules/audit/api/useComments";
+import { dropRejectionCommentCopies } from "@modules/audit/utils/timelineDedupe";
 import {
   aiValidationQueryKey,
   populationAIValidationQueryKey,
@@ -318,7 +319,7 @@ export default function ControlHistoryTimeline({
       }
     }
     // Oldest first: the tab reads as the control's journey from creation onward.
-    return out.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
+    return dropRejectionCommentCopies(out).sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
   }, [trail.data, comments.data, aiResults, populationAiResults, fileNamesByEvidenceId]);
 
   if (trail.isLoading) {

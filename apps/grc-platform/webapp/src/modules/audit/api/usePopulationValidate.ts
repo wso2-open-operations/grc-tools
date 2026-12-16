@@ -19,6 +19,7 @@ import { useAuthApiClient } from "@hooks/useAuthApiClient";
 import { BACKEND_BASE_URL } from "@config/apiConfig";
 import { controlsQueryKey } from "@modules/audit/api/useGetControls";
 import { populationQueryKey } from "@modules/audit/api/useGetPopulation";
+import { commentsQueryKey } from "@modules/audit/api/useComments";
 import { extractErrorMessage } from "@modules/audit/api/apiError";
 
 interface DecisionPayload {
@@ -51,6 +52,8 @@ export function usePopulationValidate() {
     onSuccess: (_data, { auditId, controlId }) => {
       void queryClient.invalidateQueries({ queryKey: controlsQueryKey(auditId) });
       void queryClient.invalidateQueries({ queryKey: populationQueryKey(auditId, controlId) });
+      // A rejection also posts its reason into the comment thread.
+      void queryClient.invalidateQueries({ queryKey: commentsQueryKey(auditId, controlId) });
     },
   });
 }
