@@ -108,6 +108,13 @@ func (h *commentHandler) listComments(w http.ResponseWriter, r *http.Request) {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}
+	if !includeInternal {
+		// An external auditor sees only the comments they wrote themselves —
+		// not the team's replies, not other auditors', not any rejection
+		// reason but their own. An External Auditor Admin also sees the
+		// comments of the auditors they manage.
+		comments = ownComments(comments, auth.FromContext(r.Context()))
+	}
 	if comments == nil {
 		comments = []*model.AuditComment{}
 	}
@@ -195,4 +202,30 @@ func (h *commentHandler) deleteComment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ownComments keeps only the comments the caller may see as an external
+// viewer: those they wrote (AuditComment.CreatedBy is the author's uuid, the
+// same value as UserInfo.Subject) and, for an External Auditor Admin, those
+// written by the auditors they manage.
+func ownComments(all []*model.AuditComment, actor *auth.UserInfo) []*model.AuditComment {
+	own := make([]*model.AuditComment, 0, len(all))
+	if actor == nil {
+		return own
+	}
+	allowed := make(map[string]bool, 1+len(actor.ManagedAuditorUUIDs))
+	if actor.Subject != "" {
+		allowed[actor.Subject] = true
+	}
+	for _, u := range actor.ManagedAuditorUUIDs {
+		if u != "" {
+			allowed[u] = true
+		}
+	}
+	for _, c := range all {
+		if allowed[c.CreatedBy] {
+			own = append(own, c)
+		}
+	}
+	return own
 }

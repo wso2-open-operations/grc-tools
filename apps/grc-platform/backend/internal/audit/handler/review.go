@@ -18,6 +18,7 @@ package handler
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -225,11 +226,35 @@ func (h *evidenceHandler) decideRound(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	if reject {
+		h.recordRejectionComment(r.Context(), auditID, controlID, req.Comment, !p.auditorAction, actor)
 		h.notify.notifyResubmission(r.Context(), control, controlStatus, req.Comment, actor)
 	} else {
 		h.notify.notifyControlStatusReached(r.Context(), control, controlStatus, actor)
 	}
 	response.WriteJSONValue(w, http.StatusOK, map[string]any{"status": controlStatus})
+}
+
+// recordRejectionComment copies a rejection's reason into the control's comment
+// thread, authored by the person who rejected. An internal reviewer's reason is
+// internal-only (internal reviewers' comments must never reach an external
+// auditor); an auditor's is visible to the team, who must act on it.
+//
+// Best-effort, like the audit-trail row: the status change is already committed
+// and the reason is also on the trail and in the resubmission email, so a
+// failure here is logged rather than reported as a failed rejection. Calls the
+// service directly rather than the comment endpoint, so it sends no separate
+// comment-added email on top of the resubmission one.
+func (h *evidenceHandler) recordRejectionComment(ctx context.Context, auditID, controlID int, comment *string, internal bool, actor string) {
+	if h.commentSvc == nil || comment == nil {
+		return
+	}
+	text := strings.TrimSpace(*comment)
+	if text == "" {
+		return
+	}
+	if _, err := h.commentSvc.Add(ctx, auditID, controlID, model.AddCommentRequest{Content: text}, internal, actor); err != nil {
+		slog.ErrorContext(ctx, "failed to record rejection comment", "auditId", auditID, "controlId", controlID, "err", err)
+	}
 }
 
 // decodeReviewDecision reads {"decision":"APPROVE"|"REJECT","comment":"..."} and

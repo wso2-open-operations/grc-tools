@@ -124,6 +124,9 @@ func readUpload(w http.ResponseWriter, r *http.Request) (folderPath, fileName, c
 type evidenceHandler struct {
 	svc        service.EvidenceService
 	controlSvc service.ControlService
+	// commentSvc records a rejection's reason in the control's comment thread
+	// (see decideRound). May be nil in tests that don't exercise rejections.
+	commentSvc service.CommentService
 	// popSvc records population submissions (web-app population routes).
 	popSvc service.PopulationService
 	// trailSvc records best-effort attribution entries on submit. May be nil.
@@ -144,6 +147,7 @@ func newEvidenceHandler(deps *Deps) *evidenceHandler {
 	return &evidenceHandler{
 		svc:          deps.Evidence,
 		controlSvc:   deps.Control,
+		commentSvc:   deps.Comment,
 		popSvc:       deps.Population,
 		trailSvc:     deps.Trail,
 		aiValidation: deps.AIValidationRun,
