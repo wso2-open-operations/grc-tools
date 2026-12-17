@@ -48,8 +48,8 @@ const (
 // picker is a per-browser preference the server never sees.
 var controlExportHeader = []string{
 	"Control No.", "Description", "Evidence Requirement", "Req. Type", "Control Type",
-	"Status", "Overdue", "Scope", "Team", "Process Owner", "Auditor POC", "Ultimate Deadline",
-	"Population Due Date", "Population Owner", "Population Team",
+	"Status", "Overdue", "Scope", "Team", "Process Owner", "Population Owner", "Auditor POC", "Ultimate Deadline",
+	"Population Requirement", "Population Due Date", "Population Team",
 	"Current Holder", "Current Deadline", "Planned Owner Date", "Planned Compliance Date", "Planned Auditor Date",
 	"Delayed", "Ultimate Status", "Delay Log",
 }
@@ -207,10 +207,11 @@ func controlExportRecord(c *model.AuditControl) []string {
 		csvexport.SafeCell(label(scopeLabels, c.Scope)),
 		csvexport.SafeCell(csvexport.Deref(c.TeamName)),
 		csvexport.SafeCell(csvexport.Deref(c.OwnerName)),
+		csvexport.SafeCell(csvexport.Deref(c.PopulationOwnerName)),
 		csvexport.SafeCell(csvexport.Deref(c.AuditorName)),
 		csvexport.Date(csvexport.Deref(c.DueDate)),
+		csvexport.SafeCell(csvexport.Deref(c.PopulationDescription)),
 		csvexport.Date(csvexport.Deref(c.PopulationDueDate)),
-		csvexport.SafeCell(csvexport.Deref(c.PopulationOwnerName)),
 		csvexport.SafeCell(csvexport.Deref(c.PopulationTeamName)),
 		csvexport.SafeCell(handlerLabels[csvexport.Deref(c.CurrentHandler)]),
 		csvexport.Date(csvexport.Deref(c.CurrentDueDate)),
