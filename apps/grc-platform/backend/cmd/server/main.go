@@ -206,9 +206,10 @@ func main() {
 	riskDeps.TriggerLikelihoodRecheckJob = likelihoodRecheckJob.RunOnce
 	riskhandler.RegisterRoutes(mux, riskDeps)
 	metahandler.RegisterRoutes(mux, metahandler.Deps{
-		UserGuideURL:     cfg.UserGuideURL,
-		RiskProcedureURL: cfg.RiskProcedureURL,
-		NamedOnRisk:      riskDeps.CallerNamedOnRisk,
+		UserGuideURL:          cfg.UserGuideURL,
+		RiskProcedureURL:      cfg.RiskProcedureURL,
+		ComplianceCalendarURL: cfg.ComplianceCalendarURL,
+		NamedOnRisk:           riskDeps.CallerNamedOnRisk,
 	})
 	// The HR client reaches the audit module only when lead-escalation emails
 	// are on; nil otherwise, so no lead (line manager) is ever resolved there.
