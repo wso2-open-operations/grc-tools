@@ -82,9 +82,11 @@ func (s *stubTrailService) RecordAuditAction(_ context.Context, auditID int, act
 func sampleControls() []*model.AuditControl {
 	team, owner, auditor := "Platform", "Owen Owner", "Ada Auditor"
 	due := "2026-11-05T00:00:00Z"
+	popReq, popDue, popTeam := "Sample of 25 users", "2026-11-20T00:00:00Z", "Data Team"
 	return []*model.AuditControl{
 		{ControlNumber: "CA-01", Description: "Access is reviewed", RequirementType: "DESIGN", ControlType: "NON_CONFIG",
-			Scope: "COMMON", Status: "COMPLETE", TeamName: &team, OwnerName: &owner, AuditorName: &auditor, DueDate: &due},
+			Scope: "COMMON", Status: "COMPLETE", TeamName: &team, OwnerName: &owner, AuditorName: &auditor, DueDate: &due,
+			PopulationDescription: &popReq, PopulationDueDate: &popDue, PopulationTeamName: &popTeam},
 		{ControlNumber: "CA-02", Description: "=cmd|' /C calc'!A0", RequirementType: "OE", ControlType: "CONFIG",
 			Scope: "PRODUCT_SPECIFIC", Status: "EVIDENCE_PENDING", IsOverdue: true, TeamName: &team},
 		{ControlNumber: "CB-03", Description: `Backups, "tested" quarterly`, RequirementType: "OE", ControlType: "CONFIG",
@@ -211,7 +213,7 @@ func TestExportControls_CSV(t *testing.T) {
 	}
 	// Display labels, a date, and the name columns come through as the table shows them.
 	first := strings.Join(rows[1], "|")
-	if first != "CA-01|Access is reviewed||Design|Non-Config|Complete|No|Common|Platform|Owen Owner|Ada Auditor|2026-11-05|||||||||||" {
+	if first != "CA-01|Access is reviewed||Design|Non-Config|Complete|No|Common|Platform|Owen Owner||Ada Auditor|2026-11-05|Sample of 25 users|2026-11-20|Data Team||||||||" {
 		t.Errorf("first row = %q", first)
 	}
 	if rows[2][1] != "'=cmd|' /C calc'!A0" {
