@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/response"
@@ -55,26 +56,38 @@ func (d *Deps) handleMyRiskInvolvement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	callerID, err := d.callerUserID(r.Context())
+	namedOnRisk, err := d.CallerNamedOnRisk(r.Context())
 	if err != nil {
 		response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
 		return
 	}
 
-	resp := riskInvolvementResponse{CanViewAuditTrail: canViewAuditTrail(r.Context())}
-	// No platform user row means they cannot be any plan's action_owner_id, so
-	// the honest answer is false without touching the risk store.
-	if callerID != nil {
-		page, err := d.Risk.List(r.Context(), model.ListRisksFilter{
-			ActionOwnerID: callerID,
-			Limit:         1,
-		})
-		if err != nil {
-			response.MapServiceError(r.Context(), w, err, response.ErrMsgInternal)
-			return
-		}
-		resp.NamedOnRisk = page.Total > 0
+	resp := riskInvolvementResponse{
+		NamedOnRisk:       namedOnRisk,
+		CanViewAuditTrail: canViewAuditTrail(r.Context()),
 	}
 
 	response.WriteJSONValue(w, http.StatusOK, resp)
+}
+
+// CallerNamedOnRisk reports whether the caller is the action owner on at least
+// one risk's action plan — the identity-axis signal that lets someone holding
+// no grant at all into the Risk Hub. Shared by handleMyRiskInvolvement and the
+// meta help-link endpoints, so "may see the Risk Hub" stays one definition.
+//
+// No platform user row means they cannot be any plan's action_owner_id, so the
+// answer is false without touching the risk store.
+func (d *Deps) CallerNamedOnRisk(ctx context.Context) (bool, error) {
+	callerID, err := d.callerUserID(ctx)
+	if err != nil || callerID == nil {
+		return false, err
+	}
+	page, err := d.Risk.List(ctx, model.ListRisksFilter{
+		ActionOwnerID: callerID,
+		Limit:         1,
+	})
+	if err != nil {
+		return false, err
+	}
+	return page.Total > 0, nil
 }

@@ -72,6 +72,10 @@ type Config struct {
 	// rather than treating it as an error — changing or unsetting this link
 	// is then just an env var edit, not a frontend redeploy.
 	UserGuideURL string
+	// RiskProcedureURL is GRC_RISK_PROCEDURE_URL, served back by GET
+	// /api/v1/meta/risk-procedure-url. Same contract as UserGuideURL: optional,
+	// "" hides the row, changing it is an env var edit.
+	RiskProcedureURL string
 }
 
 // PortalConfig configures the Evidence Portal client-credentials ingress.
@@ -699,6 +703,7 @@ func Load() (Config, error) {
 		SchedulerEnabled:              schedulerEnabled(),
 		Portal:                        PortalConfig{Audience: portalAudience, Clients: portalClients},
 		UserGuideURL:                  os.Getenv("GRC_USER_GUIDE_URL"),
+		RiskProcedureURL:              os.Getenv("GRC_RISK_PROCEDURE_URL"),
 	}, nil
 }
 

@@ -19,6 +19,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,6 +29,54 @@ import (
 )
 
 const testGuideURL = "https://example.com/guide"
+
+func TestHelpURLsNamedOnRisk(t *testing.T) {
+	user := &middleware.UserInfo{Subject: "sub", Email: "u@example.com"}
+	noGrants := func(c context.Context) context.Context {
+		return privilege.WithContext(middleware.WithUserInfo(c, user), map[string]bool{})
+	}
+
+	tests := []struct {
+		name  string
+		named func(context.Context) (bool, error)
+		want  string
+	}{
+		{"no grants, named on a risk", func(context.Context) (bool, error) { return true, nil }, testGuideURL},
+		{"no grants, not named on a risk", func(context.Context) (bool, error) { return false, nil }, ""},
+		{"no grants, lookup fails", func(context.Context) (bool, error) { return false, errors.New("boom") }, ""},
+		{"no grants, no lookup wired", nil, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL, NamedOnRisk: tt.named})
+			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url"} {
+				req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(noGrants(context.Background()))
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
+				var got helpURLResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+					t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+				}
+				if got.URL != tt.want {
+					t.Errorf("%s: url = %q, want %q", path, got.URL, tt.want)
+				}
+			}
+		})
+	}
+}
+
+func TestPrivilegedCallerSkipsRiskLookup(t *testing.T) {
+	user := &middleware.UserInfo{Subject: "sub", Email: "u@example.com"}
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, NamedOnRisk: func(context.Context) (bool, error) {
+		t.Error("lookup must not run for a caller who already holds a privilege")
+		return false, nil
+	}})
+	ctx := privilege.WithContext(middleware.WithUserInfo(context.Background(), user), map[string]bool{"risk:view": true})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/meta/user-guide-url", nil).WithContext(ctx)
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+}
 
 func TestUserGuideURLAccess(t *testing.T) {
 	user := &middleware.UserInfo{Subject: "sub", Email: "u@example.com"}
@@ -68,22 +117,24 @@ func TestUserGuideURLAccess(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL})
+			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL})
 
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/meta/user-guide-url", nil)
-			req = req.WithContext(tt.ctx(req.Context()))
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
+			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url"} {
+				req := httptest.NewRequest(http.MethodGet, path, nil)
+				req = req.WithContext(tt.ctx(req.Context()))
+				rec := httptest.NewRecorder()
+				mux.ServeHTTP(rec, req)
 
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status = %d, want 200", rec.Code)
-			}
-			var got userGuideURLResponse
-			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
-				t.Fatalf("decode body %q: %v", rec.Body.String(), err)
-			}
-			if got.URL != tt.want {
-				t.Errorf("url = %q, want %q", got.URL, tt.want)
+				if rec.Code != http.StatusOK {
+					t.Fatalf("status = %d, want 200", rec.Code)
+				}
+				var got helpURLResponse
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+					t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+				}
+				if got.URL != tt.want {
+					t.Errorf("%s: url = %q, want %q", path, got.URL, tt.want)
+				}
 			}
 		})
 	}

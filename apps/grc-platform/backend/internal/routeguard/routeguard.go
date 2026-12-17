@@ -37,9 +37,12 @@ var externalVisible = map[string]bool{
 	"GET /api/v1/me/profile":    true,
 
 	// ── Meta ─────────────────────────────────────────────────────────────────
-	// A help link, nothing module-specific — visible to every authenticated
-	// caller, internal or external.
-	"GET /api/v1/meta/user-guide-url": true,
+	// The User Guide is a help link with nothing module-specific — visible to
+	// every authenticated caller, internal or external. The Risk Procedure
+	// describes the Risk Hub process, so like every Risk Hub route it is
+	// internal-only.
+	"GET /api/v1/meta/user-guide-url":     true,
+	"GET /api/v1/meta/risk-procedure-url": false,
 
 	// ── Audit Hub: landing pages ─────────────────────────────────────────────
 	// Internal-only: the dashboard page is hidden from external auditors.
