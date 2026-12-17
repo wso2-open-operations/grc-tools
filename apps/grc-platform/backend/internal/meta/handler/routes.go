@@ -42,6 +42,11 @@ type Deps struct {
 	// risk — the one way to reach the Risk Hub with no privilege at all. It
 	// lets such callers see the help links. May be nil (treated as false).
 	NamedOnRisk func(ctx context.Context) (bool, error)
+	// ComplianceCalendarURL is GRC_COMPLIANCE_CALENDAR_URL. Unlike the links
+	// above it is not withheld from callers with no GRC privilege: every
+	// internal employee sees it. External callers never reach the handler
+	// (routeguard).
+	ComplianceCalendarURL string
 }
 
 type helpURLResponse struct {
@@ -64,6 +69,9 @@ func urlHandler(configured string, namedOnRisk func(context.Context) (bool, erro
 func RegisterRoutes(mux routeguard.Router, deps Deps) {
 	mux.HandleFunc("GET /api/v1/meta/user-guide-url", urlHandler(deps.UserGuideURL, deps.NamedOnRisk))
 	mux.HandleFunc("GET /api/v1/meta/risk-procedure-url", urlHandler(deps.RiskProcedureURL, deps.NamedOnRisk))
+	mux.HandleFunc("GET /api/v1/meta/compliance-calendar-url", func(w http.ResponseWriter, r *http.Request) {
+		response.WriteJSONValue(w, http.StatusOK, helpURLResponse{URL: deps.ComplianceCalendarURL})
+	})
 }
 
 // holdsAnyPrivilege reports whether the caller has access to at least one

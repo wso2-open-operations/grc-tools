@@ -76,6 +76,10 @@ type Config struct {
 	// /api/v1/meta/risk-procedure-url. Same contract as UserGuideURL: optional,
 	// "" hides the row, changing it is an env var edit.
 	RiskProcedureURL string
+	// ComplianceCalendarURL is GRC_COMPLIANCE_CALENDAR_URL, served back by GET
+	// /api/v1/meta/compliance-calendar-url. Optional, "" hides the row. Unlike
+	// the two links above it is shown to every internal caller, GRC grant or not.
+	ComplianceCalendarURL string
 }
 
 // PortalConfig configures the Evidence Portal client-credentials ingress.
@@ -704,6 +708,7 @@ func Load() (Config, error) {
 		Portal:                        PortalConfig{Audience: portalAudience, Clients: portalClients},
 		UserGuideURL:                  os.Getenv("GRC_USER_GUIDE_URL"),
 		RiskProcedureURL:              os.Getenv("GRC_RISK_PROCEDURE_URL"),
+		ComplianceCalendarURL:         os.Getenv("GRC_COMPLIANCE_CALENDAR_URL"),
 	}, nil
 }
 

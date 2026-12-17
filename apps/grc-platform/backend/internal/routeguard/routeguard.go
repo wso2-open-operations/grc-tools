@@ -43,6 +43,10 @@ var externalVisible = map[string]bool{
 	// internal-only.
 	"GET /api/v1/meta/user-guide-url":     true,
 	"GET /api/v1/meta/risk-procedure-url": false,
+	// The Compliance Calendar is for every employee, so the handler applies no
+	// privilege check — but it is not for external parties, so it is
+	// internal-only here. This guard is what keeps externals out.
+	"GET /api/v1/meta/compliance-calendar-url": false,
 
 	// ── Audit Hub: landing pages ─────────────────────────────────────────────
 	// Internal-only: the dashboard page is hidden from external auditors.

@@ -139,3 +139,23 @@ func TestUserGuideURLAccess(t *testing.T) {
 		})
 	}
 }
+
+func TestComplianceCalendarURLNeedsNoPrivilege(t *testing.T) {
+	user := &middleware.UserInfo{Subject: "sub", Email: "u@example.com"}
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, Deps{ComplianceCalendarURL: "https://example.com/calendar"})
+
+	// A caller holding no GRC grant at all still gets the link.
+	ctx := privilege.WithContext(middleware.WithUserInfo(context.Background(), user), map[string]bool{})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/meta/compliance-calendar-url", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	var got helpURLResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if got.URL != "https://example.com/calendar" {
+		t.Errorf("url = %q, want the configured calendar URL", got.URL)
+	}
+}
