@@ -122,6 +122,32 @@ func TestHandleAssessRisk(t *testing.T) {
 			`{` + base + `,"action_owner_id":32}`, http.StatusConflict, false, nil,
 		},
 		{
+			"assigner changes treatment strategy", assignerID, assessIn(asgardeo),
+			`{` + base + `,"treatment_strategy":"ACCEPT"}`, http.StatusCreated, true,
+			func(t *testing.T, got model.CreateAssessmentRequest) {
+				if got.TreatmentStrategy == nil || *got.TreatmentStrategy != "ACCEPT" {
+					t.Errorf("treatment strategy not passed through: %+v", got)
+				}
+			},
+		},
+		{
+			"compliance admin changes treatment strategy", 99, complianceAdminIn(asgardeo),
+			`{` + base + `,"treatment_strategy":"TRANSFER"}`, http.StatusCreated, true, nil,
+		},
+		{
+			"owner cannot change treatment strategy", ownerID, assessIn(asgardeo),
+			`{` + base + `,"treatment_strategy":"ACCEPT"}`, http.StatusForbidden, false, nil,
+		},
+		{
+			"owner echoing the current treatment strategy is not a change", ownerID, assessIn(asgardeo),
+			`{` + base + `,"treatment_strategy":"remediate"}`, http.StatusCreated, true,
+			func(t *testing.T, got model.CreateAssessmentRequest) {
+				if got.TreatmentStrategy != nil {
+					t.Errorf("unchanged treatment strategy was not dropped: %+v", got)
+				}
+			},
+		},
+		{
 			"owner echoing unchanged values is not a change", ownerID, assessIn(asgardeo),
 			`{` + base + `,"owner_id":11,"management_approver_id":12,"implementation_date":"2026-11-30","assigner_id":7,"action_owner_id":9}`,
 			http.StatusCreated, true,
@@ -136,6 +162,7 @@ func TestHandleAssessRisk(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			current := "2026-11-30T00:00:00Z"
+			treatment := "REMEDIATE"
 			plan := &model.ActionPlanDetail{ID: 1, ActionOwnerID: new(int)}
 			*plan.ActionOwnerID = 9
 			if c.name == "action owner needs an action plan" {
@@ -145,6 +172,7 @@ func TestHandleAssessRisk(t *testing.T) {
 				1: {
 					ID: 1, SourceRegisterID: asgardeo, AssignmentTeamID: choreo,
 					AssignerID: assignerID, OwnerID: ownerID, ManagementApproverID: 12, ImplementationDate: &current, ActionPlan: plan,
+					TreatmentStrategy: &treatment,
 				},
 			}}
 			assess := &fakeAssessmentSvc{}

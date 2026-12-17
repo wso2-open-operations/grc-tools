@@ -90,4 +90,28 @@ func TestAssessmentChangeLog(t *testing.T) {
 			t.Errorf("got %v, want one entry", got)
 		}
 	})
+
+	t.Run("treatment strategy change is logged", func(t *testing.T) {
+		got := assessmentChangeLog(&model.RiskDetail{TreatmentStrategy: s("REMEDIATE")},
+			model.CreateAssessmentRequest{TreatmentStrategy: s("ACCEPT")})
+		if len(got) != 1 || got[0]["fieldChanged"] != "treatment_strategy" ||
+			got[0]["oldValue"] != `"REMEDIATE"` || got[0]["newValue"] != `"ACCEPT"` || got[0]["action"] != "UPDATE" {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("treatment strategy set on a risk with none is a change", func(t *testing.T) {
+		got := assessmentChangeLog(&model.RiskDetail{}, model.CreateAssessmentRequest{TreatmentStrategy: s("AVOID")})
+		if len(got) != 1 || got[0]["oldValue"] != `""` {
+			t.Errorf("got %v", got)
+		}
+	})
+
+	t.Run("same treatment strategy logs nothing", func(t *testing.T) {
+		got := assessmentChangeLog(&model.RiskDetail{TreatmentStrategy: s("ACCEPT")},
+			model.CreateAssessmentRequest{TreatmentStrategy: s("ACCEPT")})
+		if len(got) != 0 {
+			t.Errorf("got %v, want none", got)
+		}
+	})
 }
