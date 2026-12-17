@@ -54,7 +54,7 @@ func TestHelpURLsNamedOnRisk(t *testing.T) {
 				req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(noGrants(context.Background()))
 				rec := httptest.NewRecorder()
 				mux.ServeHTTP(rec, req)
-				var got userGuideURLResponse
+				var got helpURLResponse
 				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 					t.Fatalf("decode body %q: %v", rec.Body.String(), err)
 				}
@@ -128,7 +128,7 @@ func TestUserGuideURLAccess(t *testing.T) {
 				if rec.Code != http.StatusOK {
 					t.Fatalf("status = %d, want 200", rec.Code)
 				}
-				var got userGuideURLResponse
+				var got helpURLResponse
 				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 					t.Fatalf("decode body %q: %v", rec.Body.String(), err)
 				}

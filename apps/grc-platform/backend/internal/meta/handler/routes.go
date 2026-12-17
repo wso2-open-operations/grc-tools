@@ -44,7 +44,7 @@ type Deps struct {
 	NamedOnRisk func(ctx context.Context) (bool, error)
 }
 
-type userGuideURLResponse struct {
+type helpURLResponse struct {
 	URL string `json:"url"`
 }
 
@@ -56,7 +56,7 @@ func urlHandler(configured string, namedOnRisk func(context.Context) (bool, erro
 		if url != "" && !holdsAnyPrivilege(r) && !isNamedOnRisk(r, namedOnRisk) {
 			url = ""
 		}
-		response.WriteJSONValue(w, http.StatusOK, userGuideURLResponse{URL: url})
+		response.WriteJSONValue(w, http.StatusOK, helpURLResponse{URL: url})
 	}
 }
 
