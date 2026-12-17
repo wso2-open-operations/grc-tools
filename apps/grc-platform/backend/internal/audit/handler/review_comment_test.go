@@ -231,7 +231,6 @@ func TestOwnComments(t *testing.T) {
 	}{
 		{"auditor sees only their own", &middleware.UserInfo{Subject: "auditor-a"}, []int{1, 4}},
 		{"admin sees own plus managed auditors'", &middleware.UserInfo{Subject: "admin", ManagedAuditorUUIDs: []string{"auditor-a"}}, []int{1, 4, 5}},
-		{"admin does not see unmanaged auditors", &middleware.UserInfo{Subject: "admin", ManagedAuditorUUIDs: []string{"auditor-a"}}, []int{1, 4, 5}},
 		{"admin managing nobody sees only own", &middleware.UserInfo{Subject: "admin"}, []int{5}},
 		{"empty subject sees nothing", &middleware.UserInfo{}, []int{}},
 		{"no user sees nothing", nil, []int{}},

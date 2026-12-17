@@ -24,7 +24,7 @@
 // text within a few seconds — the backend writes both in the same request.
 // Anything else (a later reply that happens to repeat the words) is kept.
 
-const WINDOW_MS = 60_000;
+const WINDOW_MS = 5_000;
 
 interface DedupableEvent {
   tone: string;
