@@ -20,6 +20,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/response"
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/risk/model"
@@ -74,8 +75,8 @@ func (d *Deps) handleAssessRisk(w http.ResponseWriter, r *http.Request) {
 	// form may send it back untouched, and an owner must not be refused for it.
 	dropUnchangedRiskFields(&req, detail)
 	if (req.OwnerID != nil || req.ManagementApproverID != nil || req.ImplementationDate != nil ||
-		req.AssignerID != nil || req.ActionOwnerID != nil) && !isAssigner {
-		response.WriteError(w, http.StatusForbidden, "only this risk's Risk Assigner may change its owner, approver, implementation date, assigner or action owner")
+		req.AssignerID != nil || req.ActionOwnerID != nil || req.TreatmentStrategy != nil) && !isAssigner {
+		response.WriteError(w, http.StatusForbidden, "only this risk's Risk Assigner may change its owner, approver, implementation date, assigner, action owner or treatment strategy")
 		return
 	}
 	// The entity writes an Action Owner onto the risk's own plan and silently
@@ -173,6 +174,9 @@ func dropUnchangedRiskFields(req *model.CreateAssessmentRequest, current *model.
 	if req.ActionOwnerID != nil && current.ActionPlan != nil &&
 		current.ActionPlan.ActionOwnerID != nil && *req.ActionOwnerID == *current.ActionPlan.ActionOwnerID {
 		req.ActionOwnerID = nil
+	}
+	if req.TreatmentStrategy != nil && current.TreatmentStrategy != nil && strings.EqualFold(*req.TreatmentStrategy, *current.TreatmentStrategy) {
+		req.TreatmentStrategy = nil
 	}
 	if req.ImplementationDate != nil && current.ImplementationDate != nil && model.SameCalendarDate(*req.ImplementationDate, *current.ImplementationDate) {
 		req.ImplementationDate = nil

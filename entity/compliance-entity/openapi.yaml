@@ -7771,6 +7771,11 @@ components:
           type: integer
           nullable: true
           description: Optional. Sets the owner of the risk's own (first STANDARD) action plan in the same transaction as the assessment. Writes nothing if the risk has no such plan, so the caller checks first. Omitted leaves it unchanged.
+        treatmentStrategy:
+          type: string
+          nullable: true
+          enum: [REMEDIATE, ACCEPT, TRANSFER, AVOID]
+          description: Optional. Sets the risk's treatment strategy in the same transaction as the assessment. Omitted leaves it unchanged.
         changeLog:
           type: array
           description: Written to risk_change_log in the same transaction. No workflow transition happens.

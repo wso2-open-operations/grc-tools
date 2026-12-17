@@ -19,6 +19,7 @@ package service
 import (
 	"context"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/apierror"
@@ -71,6 +72,13 @@ func (s *riskAssessmentService) Create(ctx context.Context, riskID int, req mode
 	}
 	if req.ActionOwnerID != nil && *req.ActionOwnerID <= 0 {
 		return nil, &apierror.Error{StatusCode: http.StatusUnprocessableEntity, Body: "action_owner_id must be a positive id"}
+	}
+	if req.TreatmentStrategy != nil {
+		up := strings.ToUpper(*req.TreatmentStrategy)
+		if !model.IsValidTreatmentStrategy(up) {
+			return nil, &apierror.Error{StatusCode: http.StatusUnprocessableEntity, Body: "treatment_strategy must be REMEDIATE, ACCEPT, TRANSFER, or AVOID"}
+		}
+		req.TreatmentStrategy = &up
 	}
 	if req.ImplementationDate != nil {
 		if _, err := time.Parse("2006-01-02", *req.ImplementationDate); err != nil {

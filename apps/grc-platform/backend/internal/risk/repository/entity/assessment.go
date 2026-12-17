@@ -20,6 +20,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/wso2-open-operations/grc-tools/apps/grc-platform/backend/internal/risk/model"
@@ -127,6 +128,9 @@ func (r *assessmentRepository) Create(ctx context.Context, riskID int, req model
 	if req.ActionOwnerID != nil {
 		body["actionOwnerId"] = *req.ActionOwnerID
 	}
+	if req.TreatmentStrategy != nil {
+		body["treatmentStrategy"] = *req.TreatmentStrategy
+	}
 	if req.Current != nil {
 		if changeLog := assessmentChangeLog(req.Current, req); len(changeLog) > 0 {
 			body["changeLog"] = changeLog
@@ -173,6 +177,16 @@ func assessmentChangeLog(current *model.RiskDetail, req model.CreateAssessmentRe
 		entries = append(entries, map[string]any{
 			"action":       "UPDATE",
 			"fieldChanged": "implementation_date",
+			"oldValue":     string(oldJSON),
+			"newValue":     string(newJSON),
+		})
+	}
+	if req.TreatmentStrategy != nil && !strings.EqualFold(*req.TreatmentStrategy, derefOr(current.TreatmentStrategy)) {
+		oldJSON, _ := json.Marshal(derefOr(current.TreatmentStrategy))
+		newJSON, _ := json.Marshal(*req.TreatmentStrategy)
+		entries = append(entries, map[string]any{
+			"action":       "UPDATE",
+			"fieldChanged": "treatment_strategy",
 			"oldValue":     string(oldJSON),
 			"newValue":     string(newJSON),
 		})

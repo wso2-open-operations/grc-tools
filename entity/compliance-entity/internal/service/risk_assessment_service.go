@@ -18,6 +18,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/wso2-open-operations/grc-tools/entity/compliance-entity/internal/apierror"
@@ -64,6 +65,13 @@ func (s *riskAssessmentService) CreateRiskAssessment(ctx context.Context, riskID
 	}
 	if req.ActionOwnerID != nil && *req.ActionOwnerID <= 0 {
 		return domain.RiskAssessment{}, &apierror.ValidationError{Msg: "actionOwnerId must be a positive id"}
+	}
+	if req.TreatmentStrategy != nil {
+		up := strings.ToUpper(*req.TreatmentStrategy)
+		if !validTreatmentStrategies[up] {
+			return domain.RiskAssessment{}, &apierror.ValidationError{Msg: "treatmentStrategy must be REMEDIATE, ACCEPT, TRANSFER, or AVOID"}
+		}
+		req.TreatmentStrategy = &up
 	}
 	if req.ImplementationDate != nil {
 		if _, err := time.Parse("2006-01-02", *req.ImplementationDate); err != nil {

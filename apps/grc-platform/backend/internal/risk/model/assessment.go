@@ -73,6 +73,9 @@ type CreateAssessmentRequest struct {
 	// owner of the risk's own action plan, so it needs a plan to exist.
 	AssignerID    *int `json:"assigner_id,omitempty"`
 	ActionOwnerID *int `json:"action_owner_id,omitempty"`
+	// TreatmentStrategy changes how the risk is treated (REMEDIATE, ACCEPT,
+	// TRANSFER or AVOID). Assigner only, like the fields above.
+	TreatmentStrategy *string `json:"treatment_strategy,omitempty"`
 
 	// Current is the risk as loaded by the handler, so the repository can write
 	// a change-log entry per field that actually changed. Never read from JSON.
