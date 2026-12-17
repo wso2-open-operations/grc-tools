@@ -77,9 +77,14 @@ const auditTrailSelectCols = `
 	        t.id, t.actor_id, t.audit_id, t.control_id, t.evidence_id, t.action,
 	        t.details, t.created_by, u_actor.user_type AS actor_user_type, t.created_at`
 
+// The actor is joined on uuid = created_by, not id = actor_id: the backend
+// only ever sends createdBy (the uuid), so actor_id is NULL on trail rows and
+// joining through it left actor_user_type NULL. An EXTERNAL auditor's uuid was
+// then looked up in the internal identity org, missed, and rendered as a bare
+// uuid. Same join audit_comment and audit_evidence_file use.
 const auditTrailFromClause = `
 	 FROM audit_trail t
-	 LEFT JOIN ` + "`user`" + ` u_actor ON u_actor.id = t.actor_id`
+	 LEFT JOIN ` + "`user`" + ` u_actor ON u_actor.uuid = t.created_by`
 
 func (r *auditTrailRepo) getAuditTrailByID(ctx context.Context, id int64) (*domain.AuditTrail, error) {
 	return scanAuditTrail(r.db.QueryRowContext(ctx,
