@@ -1582,6 +1582,8 @@ type CreateRiskAssessmentRequest struct {
 	// for one first.
 	AssignerID    *int `json:"assignerId"`
 	ActionOwnerID *int `json:"actionOwnerId"`
+	// TreatmentStrategy is REMEDIATE | ACCEPT | TRANSFER | AVOID; nil leaves it.
+	TreatmentStrategy *string `json:"treatmentStrategy"`
 	// ChangeLog is written verbatim to risk_change_log, in order, alongside
 	// the field updates above.
 	ChangeLog []ChangeLogEntry `json:"changeLog"`

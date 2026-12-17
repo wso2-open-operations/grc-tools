@@ -134,6 +134,10 @@ func (r *riskAssessmentRepo) CreateRiskAssessment(ctx context.Context, riskID in
 		sets = append(sets, "assigner_id = ?")
 		args = append(args, *req.AssignerID)
 	}
+	if req.TreatmentStrategy != nil {
+		sets = append(sets, "treatment_strategy = ?")
+		args = append(args, *req.TreatmentStrategy)
+	}
 	if len(sets) > 0 {
 		sets = append(sets, "updated_by = ?", "updated_at = NOW()")
 		args = append(args, req.CreatedBy, riskID)

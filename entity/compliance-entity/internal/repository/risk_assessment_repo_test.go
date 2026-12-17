@@ -298,3 +298,49 @@ func TestCreateRiskAssessment_ResolvesEscalationWhenDateMovedOut(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestCreateRiskAssessment_AppliesTreatmentStrategy: the strategy is written to
+// the risk in the same transaction as the assessment.
+func TestCreateRiskAssessment_AppliesTreatmentStrategy(t *testing.T) {
+	repo, mock := newRiskAssessmentRepoMock(t)
+	treatment := "ACCEPT"
+	req := assessmentReq()
+	req.TreatmentStrategy = &treatment
+
+	expectScoreLookup(mock)
+	mock.ExpectBegin()
+	mock.ExpectExec(re("INSERT INTO risk_assessment")).WillReturnResult(sqlmock.NewResult(9, 1))
+	mock.ExpectExec(re("UPDATE risk SET treatment_strategy = ?, updated_by = ?, updated_at = NOW() WHERE id = ?")).
+		WithArgs("ACCEPT", "u-1", 42).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	expectAssessmentReadBack(mock)
+
+	if _, err := repo.CreateRiskAssessment(context.Background(), 42, req); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestCreateRiskAssessment_RollsBackWhenTreatmentUpdateFails: a failed risk
+// update must not leave the assessment behind.
+func TestCreateRiskAssessment_RollsBackWhenTreatmentUpdateFails(t *testing.T) {
+	repo, mock := newRiskAssessmentRepoMock(t)
+	treatment := "AVOID"
+	req := assessmentReq()
+	req.TreatmentStrategy = &treatment
+
+	expectScoreLookup(mock)
+	mock.ExpectBegin()
+	mock.ExpectExec(re("INSERT INTO risk_assessment")).WillReturnResult(sqlmock.NewResult(9, 1))
+	mock.ExpectExec(re("UPDATE risk SET treatment_strategy = ?")).WillReturnError(errors.New("boom"))
+	mock.ExpectRollback()
+
+	if _, err := repo.CreateRiskAssessment(context.Background(), 42, req); err == nil {
+		t.Fatal("expected an error")
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
