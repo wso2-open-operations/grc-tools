@@ -1428,7 +1428,7 @@ paths:
       tags:
       - Audit Evidence
       summary: Internal-reviewer decision on a submitted evidence round
-      description: Approve advances the control to EVIDENCE_UNDER_VALIDATION; reject sends it back to EVIDENCE_PENDING.
+      description: Approve advances the control to EVIDENCE_UNDER_VALIDATION; reject sends it back to EVIDENCE_PENDING and requires a non-blank comment (400 otherwise).
       operationId: reviewEvidence
       parameters:
       - $ref: '#/components/parameters/AuditId'
@@ -1798,7 +1798,7 @@ paths:
       tags:
       - Audit Population
       summary: Internal-reviewer decision on a submitted population round
-      description: Approve advances to POPULATION_UNDER_VALIDATION; reject sends the team back to POPULATION_PENDING and clears the round's POPULATION-kind files.
+      description: Approve advances to POPULATION_UNDER_VALIDATION; reject sends the team back to POPULATION_PENDING and clears the round's POPULATION-kind files. Reject requires a non-blank comment (400 otherwise).
       operationId: reviewPopulation
       parameters:
       - $ref: '#/components/parameters/AuditId'
@@ -1835,7 +1835,7 @@ paths:
       tags:
       - Audit Population
       summary: Assigned auditor's decision on a population that passed internal review
-      description: Approve moves the control to POPULATION_COMPLETE (sample phase next); reject sends it back to POPULATION_NEED_CLARIFICATION.
+      description: Approve moves the control to POPULATION_COMPLETE (sample phase next); reject sends it back to POPULATION_NEED_CLARIFICATION and requires a non-blank comment (400 otherwise).
       operationId: validatePopulation
       parameters:
       - $ref: '#/components/parameters/AuditId'
@@ -6538,7 +6538,8 @@ components:
         comment:
           type: string
           nullable: true
-          description: Required (non-blank) when decision is REJECT; the endpoint returns 400 otherwise. Optional for APPROVE.
+          maxLength: 2000
+          description: Required (non-blank, at most 2000 characters) when decision is REJECT; the endpoint returns 400 otherwise. Optional for APPROVE.
     SampleSubmitRequest:
       type: object
       properties:
