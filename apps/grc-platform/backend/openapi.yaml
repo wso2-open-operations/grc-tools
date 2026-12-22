@@ -115,7 +115,7 @@ paths:
       tags:
       - Meta
       summary: Get the Compliance SOP URL
-      description: Served from GRC_COMPLIANCE_URL. `url` is an empty string when not configured, in which case One WSO2's Security and Compliance rail hides its "Compliance" row under "SOP-Governance". Same access rule as the Risk Procedure URL (a privilege, or being named as an Action Owner on a risk; otherwise an empty `url`); external callers are rejected with 403.
+      description: Served from GRC_COMPLIANCE_URL. `url` is an empty string when not configured, in which case One WSO2's Security and Compliance rail hides its "Compliance" row under "SOP-Governance". Available to every authenticated internal caller, with no GRC Platform privilege required (same as the Compliance Calendar URL); external callers are rejected with 403.
       operationId: getComplianceUrl
       responses:
         '200':

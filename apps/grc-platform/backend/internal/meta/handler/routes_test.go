@@ -49,8 +49,8 @@ func TestHelpURLsNamedOnRisk(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL, ComplianceURL: testGuideURL, NamedOnRisk: tt.named})
-			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url", "/api/v1/meta/compliance-url"} {
+			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL, NamedOnRisk: tt.named})
+			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url"} {
 				req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(noGrants(context.Background()))
 				rec := httptest.NewRecorder()
 				mux.ServeHTTP(rec, req)
@@ -117,9 +117,9 @@ func TestUserGuideURLAccess(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL, ComplianceURL: testGuideURL})
+			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL})
 
-			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url", "/api/v1/meta/compliance-url"} {
+			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url"} {
 				req := httptest.NewRequest(http.MethodGet, path, nil)
 				req = req.WithContext(tt.ctx(req.Context()))
 				rec := httptest.NewRecorder()
@@ -157,5 +157,25 @@ func TestComplianceCalendarURLNeedsNoPrivilege(t *testing.T) {
 	}
 	if got.URL != "https://example.com/calendar" {
 		t.Errorf("url = %q, want the configured calendar URL", got.URL)
+	}
+}
+
+func TestComplianceURLNeedsNoPrivilege(t *testing.T) {
+	user := &middleware.UserInfo{Subject: "sub", Email: "u@example.com"}
+	mux := http.NewServeMux()
+	RegisterRoutes(mux, Deps{ComplianceURL: "https://example.com/compliance"})
+
+	// A caller holding no GRC grant at all still gets the link.
+	ctx := privilege.WithContext(middleware.WithUserInfo(context.Background(), user), map[string]bool{})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/meta/compliance-url", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+
+	var got helpURLResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode body %q: %v", rec.Body.String(), err)
+	}
+	if got.URL != "https://example.com/compliance" {
+		t.Errorf("url = %q, want the configured compliance URL", got.URL)
 	}
 }
