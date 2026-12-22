@@ -146,3 +146,18 @@ func TestRiskAndAdminAreNeverExternallyVisible(t *testing.T) {
 		}
 	}
 }
+
+// TestInternalOnlyMetaLinksAreNotExternallyVisible pins the help-link routes the
+// handlers serve to employees. Their handlers apply no check against external
+// callers, so this map entry is the only thing keeping them out.
+func TestInternalOnlyMetaLinksAreNotExternallyVisible(t *testing.T) {
+	for _, p := range []string{
+		"GET /api/v1/meta/risk-procedure-url",
+		"GET /api/v1/meta/compliance-url",
+		"GET /api/v1/meta/compliance-calendar-url",
+	} {
+		if routeguard.ExternalVisible(p) {
+			t.Errorf("ExternalVisible(%q) = true, want false", p)
+		}
+	}
+}
