@@ -77,12 +77,13 @@ type Config struct {
 	// "" hides the row, changing it is an env var edit.
 	RiskProcedureURL string
 	// ComplianceURL is GRC_COMPLIANCE_URL, served back by GET
-	// /api/v1/meta/compliance-url (the SOP-Governance "Compliance" row). Same
-	// contract as RiskProcedureURL: optional, "" hides the row.
+	// /api/v1/meta/compliance-url (the SOP-Governance "Compliance" row).
+	// Optional, "" hides the row. Like ComplianceCalendarURL, it is shown to
+	// every internal caller, GRC grant or not.
 	ComplianceURL string
 	// ComplianceCalendarURL is GRC_COMPLIANCE_CALENDAR_URL, served back by GET
-	// /api/v1/meta/compliance-calendar-url. Optional, "" hides the row. Unlike
-	// the two links above it is shown to every internal caller, GRC grant or not.
+	// /api/v1/meta/compliance-calendar-url. Optional, "" hides the row. Like
+	// ComplianceURL, it is shown to every internal caller, GRC grant or not.
 	ComplianceCalendarURL string
 }
 
