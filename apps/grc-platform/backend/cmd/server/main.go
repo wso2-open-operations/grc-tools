@@ -208,6 +208,7 @@ func main() {
 	metahandler.RegisterRoutes(mux, metahandler.Deps{
 		UserGuideURL:          cfg.UserGuideURL,
 		RiskProcedureURL:      cfg.RiskProcedureURL,
+		ComplianceURL:         cfg.ComplianceURL,
 		ComplianceCalendarURL: cfg.ComplianceCalendarURL,
 		NamedOnRisk:           riskDeps.CallerNamedOnRisk,
 	})

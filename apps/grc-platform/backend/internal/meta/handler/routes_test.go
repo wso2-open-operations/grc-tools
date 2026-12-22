@@ -49,8 +49,8 @@ func TestHelpURLsNamedOnRisk(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL, NamedOnRisk: tt.named})
-			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url"} {
+			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL, ComplianceURL: testGuideURL, NamedOnRisk: tt.named})
+			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url", "/api/v1/meta/compliance-url"} {
 				req := httptest.NewRequest(http.MethodGet, path, nil).WithContext(noGrants(context.Background()))
 				rec := httptest.NewRecorder()
 				mux.ServeHTTP(rec, req)
@@ -117,9 +117,9 @@ func TestUserGuideURLAccess(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			mux := http.NewServeMux()
-			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL})
+			RegisterRoutes(mux, Deps{UserGuideURL: testGuideURL, RiskProcedureURL: testGuideURL, ComplianceURL: testGuideURL})
 
-			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url"} {
+			for _, path := range []string{"/api/v1/meta/user-guide-url", "/api/v1/meta/risk-procedure-url", "/api/v1/meta/compliance-url"} {
 				req := httptest.NewRequest(http.MethodGet, path, nil)
 				req = req.WithContext(tt.ctx(req.Context()))
 				rec := httptest.NewRecorder()

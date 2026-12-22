@@ -47,6 +47,9 @@ type Deps struct {
 	// internal employee sees it. External callers never reach the handler
 	// (routeguard).
 	ComplianceCalendarURL string
+	// ComplianceURL is GRC_COMPLIANCE_URL, the SOP-Governance "Compliance"
+	// link. Same access rule as RiskProcedureURL.
+	ComplianceURL string
 }
 
 type helpURLResponse struct {
@@ -69,6 +72,7 @@ func urlHandler(configured string, namedOnRisk func(context.Context) (bool, erro
 func RegisterRoutes(mux routeguard.Router, deps Deps) {
 	mux.HandleFunc("GET /api/v1/meta/user-guide-url", urlHandler(deps.UserGuideURL, deps.NamedOnRisk))
 	mux.HandleFunc("GET /api/v1/meta/risk-procedure-url", urlHandler(deps.RiskProcedureURL, deps.NamedOnRisk))
+	mux.HandleFunc("GET /api/v1/meta/compliance-url", urlHandler(deps.ComplianceURL, deps.NamedOnRisk))
 	mux.HandleFunc("GET /api/v1/meta/compliance-calendar-url", func(w http.ResponseWriter, r *http.Request) {
 		response.WriteJSONValue(w, http.StatusOK, helpURLResponse{URL: deps.ComplianceCalendarURL})
 	})

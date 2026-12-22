@@ -110,6 +110,30 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/v1/meta/compliance-url:
+    get:
+      tags:
+      - Meta
+      summary: Get the Compliance SOP URL
+      description: Served from GRC_COMPLIANCE_URL. `url` is an empty string when not configured, in which case One WSO2's Security and Compliance rail hides its "Compliance" row under "SOP-Governance". Same access rule as the Risk Procedure URL (a privilege, or being named as an Action Owner on a risk; otherwise an empty `url`); external callers are rejected with 403.
+      operationId: getComplianceUrl
+      responses:
+        '200':
+          description: The configured Compliance SOP URL (empty when unset)
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - url
+                properties:
+                  url:
+                    type: string
+                    example: https://example.com/compliance-sop
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/v1/meta/compliance-calendar-url:
     get:
       tags:
